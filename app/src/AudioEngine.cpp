@@ -14,6 +14,12 @@ void AudioEngine::Manager::createAudioDeviceTypes (OwnedArray<AudioIODeviceType>
 
 AudioEngine::AudioEngine (bool isTest) : testMode (isTest)
 {
+    // An empty session is ready for a small band.
+    tracks[0].notes = Track::Notes::chord;
+    tracks[1].notes = Track::Notes::bass;
+    tracks[2].notes = Track::Notes::melody;
+    tracks[3].notes = Track::Notes::keys;
+
     manager.getAvailableDeviceTypes(); // Scans the names. It does not open a device.
     manager.addAudioCallback (this);
 }
@@ -82,17 +88,21 @@ String AudioEngine::open (const String& type, const String& device, double sampl
     return {};
 }
 
+bool AudioEngine::hasInstrument() const
+{
+    return std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.rack.has (PluginRack::instrument); });
+}
+
 void AudioEngine::start (Source newSource)
 {
-    if (newSource == Source::plugins && startedByKey)
-        setNotes (Notes::chord);
+    onlyKeys = false;
     startSource (newSource);
 }
 
 void AudioEngine::startSource (Source newSource)
 {
     // The old sound must fade out before the source can change.
-    if (newSource == Source::plugins && ! rack.has (PluginRack::instrument))
+    if (newSource == Source::plugins && ! hasInstrument())
         return;
     if (! running || panicking || wantSound || (! silent && newSource != source))
         return;
@@ -110,33 +120,34 @@ void AudioEngine::stop()
 {
     if (wantSound.exchange (false))
         stoppedAt = Time::getMillisecondCounter();
-    for (auto& key : keys)
-        key = false;
+    for (auto& t : tracks)
+        t.releaseKeys();
 }
 
-void AudioEngine::setKey (int note, bool down)
+void AudioEngine::setKey (int trackIndex, int note, bool down)
 {
-    if (! isPositiveAndBelow (note, (int) keys.size()))
+    auto& t = track (trackIndex);
+    if (! isPositiveAndBelow (note, (int) t.keys.size()))
         return;
     if (down && ! wantSound)
     {
-        if (noteMode.exchange (Notes::keysOnly) != Notes::keysOnly)
-            startedByKey = true;
+        onlyKeys = true;
         startSource (Source::plugins);
         if (! wantSound)
             return;
     }
-    keys[(size_t) note] = down;
+    t.keys[(size_t) note] = down;
 }
 
-bool AudioEngine::playSurgePreset (const File& file, float gainDb)
+bool AudioEngine::playSurgePreset (Track& t, const File& file, float gainDb)
 {
-    fadeOutAndWait();
-    if (! rack.loadSurgePreset (file))
+    if (wantSound && source != Source::plugins)
+        fadeOutAndWait();
+    if (! t.whileSilent (running, [&] { return t.rack.loadSurgePreset (file); }))
         return false;
-    pluginGain = Decibels::decibelsToGain (gainDb);
-    if (noteMode == Notes::one) // That mode is for a plugin with its own sequencer.
-        setNotes (Notes::chord);
+    t.soundGain = Decibels::decibelsToGain (gainDb);
+    if (t.notes == Track::Notes::one) // That mode is for a plugin with its own sequencer.
+        t.notes = Track::Notes::chord;
     start (Source::plugins);
     return true;
 }
@@ -157,25 +168,27 @@ void AudioEngine::panic()
     // The audio thread sends the note-offs and shuts the gate. Then the plugins can restart.
     for (int i = 0; i < 100 && running && panicking; ++i)
         Thread::sleep (5);
-    rack.restart();
+    for (auto& t : tracks)
+        t.rack.restart();
 }
 
-String AudioEngine::loadPlugin (PluginRack::Slot slot, const PluginDescription& description)
+String AudioEngine::loadPlugin (Track& t, PluginRack::Slot slot, const PluginDescription& description, const MemoryBlock& state)
 {
-    if (source == Source::plugins)
-        fadeOutAndWait();
-    if (slot == PluginRack::instrument)
-        pluginGain = 1.0f;
-    const auto error = rack.load (slot, description);
-    Logger::writeToLog ("Load " + description.name + ": " + (error.isEmpty() ? "ok" : error));
+    const auto error = t.whileSilent (running, [&] { return t.rack.load (slot, description, state); });
+    if (error.isEmpty())
+    {
+        t.missing[(size_t) slot] = var();
+        if (slot == PluginRack::instrument)
+            t.soundGain = 1.0f;
+    }
+    Logger::writeToLog ("Load " + description.name + " on track " + String (&t - tracks.data() + 1) + ": " + (error.isEmpty() ? "ok" : error));
     return error;
 }
 
-void AudioEngine::removePlugin (PluginRack::Slot slot)
+void AudioEngine::removePlugin (Track& t, PluginRack::Slot slot)
 {
-    if (source == Source::plugins)
-        fadeOutAndWait();
-    rack.remove (slot);
+    t.missing[(size_t) slot] = var();
+    t.whileSilent (running, [&] { t.rack.remove (slot); return true; });
 }
 
 void AudioEngine::fadeOutAndWait()
@@ -233,19 +246,40 @@ var AudioEngine::meters()
     root->setProperty ("playing", wantSound.load());
     root->setProperty ("source", source.load() == Source::drone ? "drone" : source.load() == Source::tone ? "tone" : "plugins");
     root->setProperty ("mood", mood.load());
-    root->setProperty ("notes", noteMode.load() == Notes::chord ? "chord" : noteMode.load() == Notes::one ? "one" : "keys");
-    root->setProperty ("space", space.load());
-    root->setProperty ("brightness", brightness.load());
-    root->setProperty ("movement", movement.load());
-    Array<var> held;
-    for (int note = 0; note < 128; ++note)
-        if ((sounding[(size_t) note / 64].load() >> (note % 64) & 1) != 0)
-            held.add (note);
-    root->setProperty ("sounding", held);
+    root->setProperty ("onlyKeys", onlyKeys.load());
+
+    Array<var> list;
+    for (auto& t : tracks)
+    {
+        auto* item = new DynamicObject();
+        item->setProperty ("notes", Track::nameOf (t.notes));
+        item->setProperty ("mute", t.mute.load());
+        item->setProperty ("solo", t.solo.load());
+        item->setProperty ("level", t.levelDb.load());
+        item->setProperty ("pan", t.pan.load());
+        item->setProperty ("space", t.space.load());
+        item->setProperty ("movement", t.movement.load());
+        item->setProperty ("brightness", t.brightness.load());
+        item->setProperty ("peakDb", Decibels::gainToDecibels (t.peak.exchange (0.0f), -100.0f));
+        Array<var> held;
+        for (int note = 0; note < 128; ++note)
+            if ((t.sounding[(size_t) note / 64].load() >> (note % 64) & 1) != 0)
+                held.add (note);
+        item->setProperty ("sounding", held);
+        list.add (var (item));
+    }
+    root->setProperty ("tracks", list);
     root->setProperty ("muted", muted.load());
     root->setProperty ("speed", speed.load());
     root->setProperty ("volumeDb", volumeDb.load());
-    root->setProperty ("peakDb", Decibels::gainToDecibels (peak.exchange (0.0f), -100.0f));
+    const auto peakDb = Decibels::gainToDecibels (peak.exchange (0.0f), -100.0f);
+    root->setProperty ("peakDb", peakDb);
+
+    // After the last key and its tail, the sound stops by itself.
+    const auto quiet = onlyKeys && wantSound && peakDb < -70.0f && std::none_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.hasKeys(); });
+    quietReadings = quiet ? quietReadings + 1 : 0;
+    if (quietReadings > 30)
+        stop();
     root->setProperty ("load", manager.getCpuUsage() * 100.0);
     root->setProperty ("dropouts", dropouts());
     root->setProperty ("seconds", seconds());
@@ -269,17 +303,16 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     fade.prepare (rate);
     tone.prepare (rate);
     drone.prepare (rate);
-    notes.ensureSize (8192);
+    const auto blockSize = device->getCurrentBufferSizeSamples();
     chords.prepare (rate);
-    motion.setBrightness (brightness.load());
-    motion.setMovement (movement.load());
-    motion.prepare (rate);
-    for (auto& channel : mix)
-        channel.assign ((size_t) device->getCurrentBufferSizeSamples(), 0.0f);
-    reverb.setAmount (space.load());
+    melody.prepare (rate);
+    for (auto* bus : { &dry, &send })
+        for (auto& channel : *bus)
+            channel.assign ((size_t) blockSize, 0.0f);
     reverb.prepare (rate);
     tailIsEmpty = true;
-    rack.prepare (rate, device->getCurrentBufferSizeSamples());
+    for (auto& t : tracks)
+        t.prepare (rate, blockSize);
     safety.prepare (rate);
     master.setVolumeDb (volumeDb.load());
     master.prepare (rate);
@@ -292,7 +325,8 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
 void AudioEngine::audioDeviceStopped()
 {
     running = false;
-    rack.deviceStopped();
+    for (auto& t : tracks)
+        t.rack.deviceStopped();
     silent = true;
     peak = 0.0f;
     if (wantSound.exchange (false))
@@ -304,15 +338,8 @@ void AudioEngine::audioDeviceError (const String& message)
     MessageManager::callAsync ([message] { Logger::writeToLog ("Audio device error: " + message); });
 }
 
-bool AudioEngine::playPlugins (bool playing, int numSamples) noexcept
+void AudioEngine::playTracks (bool playing, int numSamples) noexcept
 {
-    notes.clear();
-    const auto add = [this] (std::span<const moodfield::NoteWeaver::Event> events)
-    {
-        for (const auto& event : events)
-            notes.addEvent (event.on ? MidiMessage::noteOn (1, event.note, (uint8) 84) : MidiMessage::noteOff (1, event.note), 0);
-    };
-
     const auto clearing = panicking.load();
     if (playing && ! clearing)
     {
@@ -321,42 +348,18 @@ bool AudioEngine::playPlugins (bool playing, int numSamples) noexcept
         if (chordWanted.exchange (false))
             chords.nextChord();
         chords.process (numSamples);
-
-        const auto mode = noteMode.load();
-        auto pitches = chords.notes();
-        if (mode != Notes::chord)
-            pitches = { mode == Notes::one ? 38 : -1, -1, -1, -1 }; // 38 is D2.
-        add (weaver.update (pitches, (int) (rate / jmax (0.25f, speed.load())), numSamples));
-
-        std::array<bool, 128> down {};
-        for (size_t i = 0; i < down.size(); ++i)
-            down[i] = keys[i].load();
-        add (weaver.setKeys (down));
-    }
-    else
-    {
-        add (weaver.releaseAll());
+        melody.process (chords.scale(), speed.load(), numSamples);
     }
 
-    if (clearing && ! panicSent)
-        for (int channel = 1; channel <= 16; ++channel)
-            for (int controller : { 64, 120, 123 }) // Sustain off, all sound off, all notes off.
-                notes.addEvent (MidiMessage::controllerEvent (channel, controller, 0), 0);
+    for (auto* bus : { &dry, &send })
+        for (auto& channel : *bus)
+            FloatVectorOperations::clear (channel.data(), numSamples);
+
+    const auto anySolo = std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.solo.load(); });
+    const Track::Block block { chords, melody, playing, ! onlyKeys, clearing, clearing && ! panicSent, anySolo, rate, speed.load(), numSamples };
+    for (auto& t : tracks)
+        t.process (block, { dry[0].data(), dry[1].data() }, { send[0].data(), send[1].data() });
     panicSent = clearing;
-
-    std::array<uint64, 2> held {};
-    for (int note = 0; note < 128; ++note)
-        if (weaver.isSounding (note))
-            held[(size_t) note / 64] |= (uint64) 1 << (note % 64);
-    sounding[0] = held[0];
-    sounding[1] = held[1];
-
-    const auto* const* played = rack.process (notes, numSamples);
-    if (played == nullptr || numSamples > (int) mix[0].size())
-        return false;
-    for (size_t c = 0; c < mix.size(); ++c)
-        FloatVectorOperations::copyWithMultiply (mix[c].data(), played[c], pluginGain.load(), numSamples);
-    return true;
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputs, int numOutputs,
@@ -389,19 +392,20 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     const auto active = source.load();
     drone.setMood (mood.load());
     drone.setSpeed (speed.load());
-    const auto played = playPlugins (wanted && active == Source::plugins, numSamples);
-    if (played && active == Source::plugins && (wanted || ! fade.isSilent()))
+    const auto fits = numSamples <= (int) dry[0].size();
+    if (fits)
+        playTracks (wanted && active == Source::plugins, numSamples);
+    if (fits && active == Source::plugins && (wanted || ! fade.isSilent()))
     {
-        motion.setBrightness (brightness.load());
-        motion.setMovement (movement.load());
-        motion.process (mix[0].data(), mix[1].data(), numSamples);
-        reverb.setAmount (space.load());
-        reverb.process (mix[0].data(), mix[1].data(), numSamples);
+        reverb.process (send[0].data(), send[1].data(), numSamples);
+        for (size_t c = 0; c < dry.size(); ++c)
+            FloatVectorOperations::add (dry[c].data(), send[c].data(), numSamples);
         tailIsEmpty = false;
     }
     else if (! tailIsEmpty)
     {
-        motion.reset();
+        for (auto& t : tracks)
+            t.resetTone();
         reverb.reset(); // An old tail must not return with the next sound.
         tailIsEmpty = true;
     }
@@ -415,10 +419,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
                 drone.process (&left, &right, 1);
             else if (active == Source::tone)
                 left = right = tone.next();
-            else if (played)
+            else if (fits)
             {
-                left = mix[0][(size_t) i];
-                right = mix[1][(size_t) i];
+                left = dry[0][(size_t) i];
+                right = dry[1][(size_t) i];
             }
         }
         for (int c = 0; c < numOutputs; ++c)
@@ -439,6 +443,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
         {
             drone.reset();
             chords.reset();
+            melody.reset();
             panicking = false;
         }
     }

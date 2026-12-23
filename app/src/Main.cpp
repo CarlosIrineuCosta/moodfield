@@ -9,6 +9,32 @@
 #define NOMINMAX
 #include <windows.h>
 
+/** Runs this program again on a desktop that nobody sees, and waits for it. A test there can not
+    show a window on the screens or take the keyboard. The second program ends with this one. */
+static void runOnHiddenDesktop (const juce::String& arguments)
+{
+    wchar_t name[] = L"MoodfieldTest";
+    const auto desktop = CreateDesktopW (name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    const auto job = CreateJobObjectW (nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (desktop == nullptr || job == nullptr || ! SetInformationJobObject (job, JobObjectExtendedLimitInformation, &limits, sizeof (limits)))
+        return;
+
+    STARTUPINFOW startup {};
+    startup.cb = sizeof (startup);
+    startup.lpDesktop = name;
+    PROCESS_INFORMATION process {};
+    const auto file = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+    auto command = (file.quoted() + " " + arguments);
+    if (! CreateProcessW (file.toWideCharPointer(), const_cast<wchar_t*> (command.toWideCharPointer()), nullptr, nullptr, FALSE,
+                          CREATE_SUSPENDED, nullptr, nullptr, &startup, &process))
+        return;
+    AssignProcessToJobObject (job, process.hProcess);
+    ResumeThread (process.hThread);
+    WaitForSingleObject (process.hProcess, INFINITE);
+}
+
 class MoodfieldApp final : public juce::JUCEApplication
 {
 public:
@@ -18,6 +44,13 @@ public:
 
     void initialise (const juce::String& arguments) override
     {
+        if (arguments.contains ("--hidden-desktop"))
+        {
+            runOnHiddenDesktop (arguments.replace ("--hidden-desktop", ""));
+            quit();
+            return;
+        }
+
         folders = AppFolders::find();
         folders.logFile().getParentDirectory().createDirectory();
         logger = std::make_unique<juce::FileLogger> (folders.logFile(), "Moodfield " + getApplicationVersion(), 1024 * 1024);
@@ -30,12 +63,9 @@ public:
             SetEnvironmentVariableW (L"CLAP_PATH", clap.getFullPathName().toWideCharPointer());
 
         library = std::make_unique<PluginLibrary> (folders);
-        const auto previous = GetForegroundWindow();
-        window = std::make_unique<Window> (*engine, *midi, *library, folders);
-
-        // A test must not take the keyboard from the person who uses the computer.
-        if (arguments.contains ("--test-mode") && previous != nullptr)
-            SetForegroundWindow (previous);
+        session = std::make_unique<SessionStore> (*engine, *library, folders);
+        window = std::make_unique<Window> (*engine, *midi, *library, *session, folders);
+        session->openLast();
 
         if (arguments.contains ("--inject-midi"))
         {
@@ -47,6 +77,9 @@ public:
     void shutdown() override
     {
         window.reset();
+        if (session != nullptr)
+            session->saveLast();
+        session.reset();
         library.reset();
         midi.reset();
         engine.reset();
@@ -57,12 +90,12 @@ public:
 private:
     struct Window final : juce::DocumentWindow
     {
-        Window (AudioEngine& engine, MidiMonitor& midi, PluginLibrary& library, const AppFolders& folders)
+        Window (AudioEngine& engine, MidiMonitor& midi, PluginLibrary& library, SessionStore& session, const AppFolders& folders)
             : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons),
               positionFile (folders.windowFile())
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainView (engine, midi, library, folders), false);
+            setContentOwned (new MainView (engine, midi, library, session, folders), false);
             setResizable (true, false);
             setResizeLimits (560, 520, 8000, 8000);
             if (! restoreWindowStateFromString (positionFile.loadFileAsString()))
@@ -83,6 +116,7 @@ private:
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MidiMonitor> midi;
     std::unique_ptr<PluginLibrary> library;
+    std::unique_ptr<SessionStore> session;
     std::unique_ptr<Window> window;
 };
 

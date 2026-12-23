@@ -243,6 +243,7 @@ var PluginLibrary::takeChanges (bool always)
             item->setProperty ("name", type.name);
             item->setProperty ("maker", type.manufacturerName);
             item->setProperty ("instrument", type.isInstrument);
+            item->setProperty ("kind", type.category);
             list.add (item);
         }
         for (const auto& [file, reason] : skipped)

@@ -6,12 +6,14 @@
 #include "AudioEngine.h"
 #include "MidiMonitor.h"
 #include "PluginLibrary.h"
+#include "SessionStore.h"
 
 /** The WebView and its messages. The audio engine lives outside it. */
 class MainView final : public juce::Component, private juce::Timer
 {
 public:
-    MainView (AudioEngine&, MidiMonitor&, PluginLibrary&, const AppFolders&);
+    MainView (AudioEngine&, MidiMonitor&, PluginLibrary&, SessionStore&, const AppFolders&);
+    ~MainView() override { session.onProgress = nullptr; }
     void resized() override { browser.setBounds (getLocalBounds()); }
 
 private:
@@ -20,16 +22,19 @@ private:
     void openSavedDevice();
     void sendState();
     void sendRack (const juce::String& loading = {});
-    void loadPlugin (const juce::String& id);
-    void playSound (const juce::String& name);
+    void sendRackNow();
+    void setTrack (Track&, const juce::String& key, const juce::var& value);
+    void loadPlugin (int trackIndex, const juce::String& id);
+    void playSound (int trackIndex, const juce::String& name);
     juce::File surgeData() const;
     void timerCallback() override;
 
     AudioEngine& engine;
     MidiMonitor& midi;
     PluginLibrary& library;
+    SessionStore& session;
     const AppFolders& folders;
-    juce::String error, rackError, sound;
+    juce::String error, rackError, loadingNow;
     bool wasPlaying = false;
     juce::WebBrowserComponent browser;
 };

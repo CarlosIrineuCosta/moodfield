@@ -2,24 +2,28 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-/** One instrument and one effect after it. Call every method on the message thread,
+/** One instrument and two effects after it. Call every method on the message thread,
     except process(). The audio thread never waits for the message thread. */
 class PluginRack
 {
 public:
-    enum Slot { instrument, effect, numSlots };
+    enum Slot { instrument, effect1, effect2, numSlots };
 
     PluginRack();
     ~PluginRack();
 
-    /** Returns the problem, or an empty string. The caller must fade out first. */
-    juce::String load (Slot, const juce::PluginDescription&);
+    /** Returns the problem, or an empty string. The caller must fade out first.
+        The state is what getState() returned, or empty. */
+    juce::String load (Slot, const juce::PluginDescription&, const juce::MemoryBlock& state = {});
+    juce::MemoryBlock getState (Slot) const;
+    juce::PluginDescription description (Slot) const;
     void remove (Slot);
 
     /** Gives a Surge XT preset file to the loaded Surge XT. The caller must fade out first. */
     bool loadSurgePreset (const juce::File&);
     void openWindow (Slot, juce::Point<int> position);
     bool has (Slot slot) const { return slots[slot].plugin != nullptr; }
+    bool hasPlayer() const noexcept { return slots[instrument].live.load() != nullptr; } // For the audio thread.
     juce::String name (Slot slot) const { return has (slot) ? slots[slot].plugin->getName() : juce::String(); }
 
     /** The device calls these before the first and after the last callback. */
@@ -52,4 +56,5 @@ private:
     std::atomic<bool> running { false };
     std::atomic<juce::uint32> passes { 0 };
     juce::MidiBuffer noMidi;
+    static constexpr std::array allSlots { instrument, effect1, effect2 };
 };

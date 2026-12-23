@@ -33,10 +33,11 @@ static std::optional<WebBrowserComponent::Resource> findResource (const String& 
     return {};
 }
 
-MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, const AppFolders& f)
+MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionStore& s, const AppFolders& f)
     : engine (e),
       midi (m),
       library (l),
+      session (s),
       folders (f),
       browser (WebBrowserComponent::Options()
                    .withBackend (WebBrowserComponent::Options::Backend::webview2)
@@ -48,6 +49,11 @@ MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, const AppF
                    .withEventListener ("command", [this] (var command) { handleCommand (command); }))
 {
     addAndMakeVisible (browser);
+    session.onProgress = [this] (const String& loading, const String& problem)
+    {
+        rackError = problem;
+        sendRack (loading);
+    };
     openSavedDevice();
     browser.goToURL (WebBrowserComponent::getResourceProviderRoot());
     startTimerHz (10);
@@ -97,43 +103,46 @@ void MainView::handleCommand (const var& command)
     const auto name = command["name"].toString();
 
     const auto source = command["source"].toString();
-    const auto slot = (int) command["slot"] == 1 ? PluginRack::effect : PluginRack::instrument;
+    const auto slot = (PluginRack::Slot) jlimit (0, PluginRack::numSlots - 1, (int) command["slot"]);
+    const auto trackIndex = (int) command["track"];
+    auto& track = engine.track (trackIndex);
+
+    // A session replaces every plugin, so wait until it is complete.
+    if (session.isLoading() && StringArray { "loadPlugin", "removePlugin", "sound", "openPlugin" }.contains (name))
+        return;
 
     if (name == "start")
         engine.start (source == "plugins" ? AudioEngine::Source::plugins
                       : source == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
     else if (name == "loadPlugin")
-        loadPlugin (command["id"].toString());
+        loadPlugin (trackIndex, command["id"].toString());
     else if (name == "removePlugin")
     {
-        engine.removePlugin (slot);
+        engine.removePlugin (track, slot);
         if (slot == PluginRack::instrument)
-            sound.clear();
+            track.sound.clear();
         sendRack();
     }
     else if (name == "openPlugin")
-        engine.plugins().openWindow (slot, getTopLevelComponent()->getPosition().translated (60 + 60 * slot, 80 + 60 * slot));
+        track.rack.openWindow (slot, getTopLevelComponent()->getPosition().translated (60 + 60 * slot + 20 * trackIndex, 80 + 60 * slot + 20 * trackIndex));
     else if (name == "stop")
         engine.stop();
     else if (name == "mute")
         engine.setMuted ((bool) command["value"]);
-    else if (name == "notes")
-    {
-        const auto value = command["value"].toString();
-        engine.setNotes (value == "one" ? AudioEngine::Notes::one : value == "keys" ? AudioEngine::Notes::keysOnly : AudioEngine::Notes::chord);
-    }
+    else if (name == "track")
+        setTrack (track, command["key"].toString(), command["value"]);
     else if (name == "key")
-        engine.setKey ((int) command["note"], (bool) command["down"]);
+        engine.setKey (trackIndex, (int) command["note"], (bool) command["down"]);
+    else if (name == "saveSession" || name == "openSession")
+    {
+        const auto wanted = command["session"].toString();
+        rackError = name == "saveSession" ? session.save (wanted) : session.open (wanted);
+        sendRack (loadingNow);
+    }
     else if (name == "nextChord")
         engine.nextChord();
-    else if (name == "brightness")
-        engine.setBrightness ((float) (double) command["value"]);
-    else if (name == "movement")
-        engine.setMovement ((float) (double) command["value"]);
-    else if (name == "space")
-        engine.setSpace ((float) (double) command["value"]);
     else if (name == "sound")
-        playSound (command["sound"].toString());
+        playSound (trackIndex, command["sound"].toString());
     else if (name == "speed")
         engine.setSpeed ((float) (double) command["value"]);
     else if (name == "panic")
@@ -161,6 +170,19 @@ void MainView::handleCommand (const var& command)
         sendState();
 }
 
+void MainView::setTrack (Track& track, const String& key, const var& value)
+{
+    const auto number = [&value] (float low, float high) { return jlimit (low, high, (float) (double) value); };
+    if (key == "level")           track.levelDb = number (-60.0f, 6.0f);
+    else if (key == "pan")        track.pan = number (-1.0f, 1.0f);
+    else if (key == "space")      track.space = number (0.0f, 1.0f);
+    else if (key == "movement")   track.movement = number (0.0f, 1.0f);
+    else if (key == "brightness") track.brightness = number (0.0f, 1.0f);
+    else if (key == "mute")       track.mute = (bool) value;
+    else if (key == "solo")       track.solo = (bool) value;
+    else if (key == "notes")      track.notes = Track::notesFrom (value.toString());
+}
+
 static bool isSurge (const PluginDescription& type) { return type.name == "Surge XT" && type.isInstrument; }
 
 File MainView::surgeData() const
@@ -173,32 +195,33 @@ File MainView::surgeData() const
     return {};
 }
 
-void MainView::playSound (const String& name)
+void MainView::playSound (int trackIndex, const String& name)
 {
     const auto found = std::find_if (sounds.begin(), sounds.end(), [&] (const Sound& s) { return name == s.name; });
     if (found == sounds.end())
         return;
 
     sendRack (name);
-    Timer::callAfterDelay (50, [safe = SafePointer (this), wanted = *found]
+    Timer::callAfterDelay (50, [safe = SafePointer (this), trackIndex, wanted = *found]
     {
         if (safe == nullptr)
             return;
+        auto& track = safe->engine.track (trackIndex);
         String problem;
-        if (safe->engine.plugins().name (PluginRack::instrument) != "Surge XT")
+        if (track.rack.name (PluginRack::instrument) != "Surge XT")
             for (const auto& type : safe->library.plugins())
                 if (isSurge (type))
-                    problem = safe->engine.loadPlugin (PluginRack::instrument, type);
-        if (problem.isEmpty() && ! safe->engine.playSurgePreset (safe->surgeData().getChildFile (wanted.file), wanted.gainDb))
+                    problem = safe->engine.loadPlugin (track, PluginRack::instrument, type);
+        if (problem.isEmpty() && ! safe->engine.playSurgePreset (track, safe->surgeData().getChildFile (wanted.file), wanted.gainDb))
             problem = "The preset did not load";
         safe->rackError = problem.isEmpty() ? String() : String (wanted.name) + ": " + problem;
-        safe->sound = problem.isEmpty() ? String (wanted.name) : String();
+        track.sound = problem.isEmpty() ? String (wanted.name) : String();
         Logger::writeToLog ("Sound " + String (wanted.name) + ": " + (problem.isEmpty() ? "ok" : problem));
         safe->sendRack();
     });
 }
 
-void MainView::loadPlugin (const String& id)
+void MainView::loadPlugin (int trackIndex, const String& id)
 {
     for (const auto& type : library.plugins())
     {
@@ -207,14 +230,19 @@ void MainView::loadPlugin (const String& id)
 
         // A large plugin blocks this thread for a moment. Show its name first.
         sendRack (type.name);
-        Timer::callAfterDelay (100, [safe = SafePointer (this), type]
+        Timer::callAfterDelay (100, [safe = SafePointer (this), trackIndex, type]
         {
             if (safe == nullptr)
                 return;
-            const auto problem = safe->engine.loadPlugin (type.isInstrument ? PluginRack::instrument : PluginRack::effect, type);
+            auto& track = safe->engine.track (trackIndex);
+            const auto slot = type.isInstrument ? PluginRack::instrument
+                              : track.rack.has (PluginRack::effect1) ? PluginRack::effect2 : PluginRack::effect1;
+            const auto problem = track.rack.has (slot) && ! type.isInstrument
+                                     ? String ("Both effect slots are full. Remove one first")
+                                     : safe->engine.loadPlugin (track, slot, type);
             safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
-            if (type.isInstrument)
-                safe->sound.clear();
+            if (type.isInstrument && problem.isEmpty())
+                track.sound.clear();
             safe->sendRack();
         });
         return;
@@ -223,11 +251,37 @@ void MainView::loadPlugin (const String& id)
 
 void MainView::sendRack (const String& loading)
 {
+    loadingNow = loading;
+    sendRackNow();
+}
+
+void MainView::sendRackNow()
+{
+    Array<var> list;
+    for (int i = 0; i < AudioEngine::numTracks; ++i)
+    {
+        auto& track = engine.track (i);
+        auto* item = new DynamicObject();
+        item->setProperty ("sound", track.sound);
+        Array<var> slots, missing;
+        for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+        {
+            slots.add (track.rack.name ((PluginRack::Slot) slot));
+            missing.add (track.missing[(size_t) slot]["name"].toString());
+        }
+        item->setProperty ("slots", slots);
+        item->setProperty ("missing", missing);
+        list.add (var (item));
+    }
+
     auto* state = new DynamicObject();
-    state->setProperty ("instrument", engine.plugins().name (PluginRack::instrument));
-    state->setProperty ("effect", engine.plugins().name (PluginRack::effect));
-    state->setProperty ("loading", loading);
-    state->setProperty ("sound", sound);
+    state->setProperty ("tracks", list);
+    state->setProperty ("loading", loadingNow);
+    state->setProperty ("session", session.current());
+    Array<var> names;
+    for (const auto& name : session.names())
+        names.add (name);
+    state->setProperty ("sessions", names);
     Array<var> available;
     if (const auto data = surgeData(); data.isDirectory())
         for (const auto& item : sounds)
@@ -240,7 +294,7 @@ void MainView::sendRack (const String& loading)
 
 void MainView::sendState()
 {
-    sendRack();
+    sendRackNow();
     auto state = engine.describe();
     state.getDynamicObject()->setProperty ("error", error);
     browser.emitEventIfBrowserIsVisible ("state", state);
@@ -262,6 +316,6 @@ void MainView::timerCallback()
     {
         browser.emitEventIfBrowserIsVisible ("plugins", changes);
         if (changes.hasProperty ("plugins"))
-            sendRack(); // A scan can find the synth for the sounds.
+            sendRackNow(); // A scan can find the synth for the sounds.
     }
 }

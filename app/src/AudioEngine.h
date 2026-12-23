@@ -6,14 +6,13 @@
 #include <moodfield/ChordWalk.h>
 #include <moodfield/DronePreview.h>
 #include <moodfield/Fade.h>
+#include <moodfield/LoopMelody.h>
 #include <moodfield/MasterStage.h>
-#include <moodfield/NoteWeaver.h>
 #include <moodfield/SafetyStage.h>
 #include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
-#include <moodfield/ToneMotion.h>
 
-#include "PluginRack.h"
+#include "Track.h"
 
 /** Owns the audio device and the master path. Call every public method on the message thread. */
 class AudioEngine final : private juce::AudioIODeviceCallback
@@ -33,19 +32,18 @@ public:
     void setMuted (bool shouldBeMuted);
     void setSpeed (float newSpeed) noexcept { speed = newSpeed; }
 
-    /** What the app plays on the plugins. One held note suits a plugin with its own sequencer. */
-    enum class Notes { chord, one, keysOnly };
-    void setNotes (Notes newNotes) noexcept { noteMode = newNotes; startedByKey = false; }
-
-    /** The keyboard on the screen. A key starts the plugins if they are silent. */
-    void setKey (int note, bool down);
+    int getMood() const noexcept { return mood; }
+    float getSpeed() const noexcept { return speed; }
     void nextChord() noexcept { chordWanted = true; }
-    void setSpace (float amount) noexcept { space = amount; }
-    void setBrightness (float amount) noexcept { brightness = amount; }
-    void setMovement (float amount) noexcept { movement = amount; }
+
+    static constexpr int numTracks = 4;
+    Track& track (int index) { return tracks[(size_t) juce::jlimit (0, numTracks - 1, index)]; }
+
+    /** A key starts the sound if it is silent. Then only the keys play, until start(). */
+    void setKey (int trackIndex, int note, bool down);
 
     /** Loads a Surge XT preset, matches its level and plays it. */
-    bool playSurgePreset (const juce::File&, float gainDb);
+    bool playSurgePreset (Track&, const juce::File&, float gainDb);
 
     /** Silences and clears everything that sounds, then leaves the audio on. */
     void panic();
@@ -58,9 +56,9 @@ public:
     std::pair<juce::String, juce::String> findDevice (const juce::String& name);
     void rescan();
 
-    juce::String loadPlugin (PluginRack::Slot, const juce::PluginDescription&);
-    void removePlugin (PluginRack::Slot);
-    PluginRack& plugins() { return rack; }
+    /** The other tracks keep playing during a change. */
+    juce::String loadPlugin (Track&, PluginRack::Slot, const juce::PluginDescription&, const juce::MemoryBlock& state = {});
+    void removePlugin (Track&, PluginRack::Slot);
     juce::var describe();
 
     /** Also resets the peak, so call it from one place only. */
@@ -80,26 +78,24 @@ private:
     void audioDeviceError (const juce::String&) override;
 
     void startSource (Source);
+    bool hasInstrument() const;
     void fadeOutAndWait();
     int driverXRuns();
     int dropouts();
     double seconds() const;
 
-    PluginRack rack; // It must outlive the device manager.
+    std::array<Track, numTracks> tracks; // They must outlive the device manager.
     Manager manager;
     const bool testMode;
     int xRunsAtStart = 0;
-    bool startedByKey = false; // The next start then returns to the chord.
+    int quietReadings = 0;
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
     // Shared between the threads.
     std::atomic<bool> wantSound { false }, running { false }, silent { true };
     std::atomic<Source> source { Source::tone };
     std::atomic<int> mood { 1 }; // Open is the calmest mood.
-    std::atomic<Notes> noteMode { Notes::chord };
-    std::array<std::atomic<bool>, 128> keys {};
-    std::array<std::atomic<juce::uint64>, 2> sounding {}; // One bit for each note that the plugins hold.
-    std::atomic<float> space { 0.45f }, brightness { 0.75f }, movement { 0.4f }, pluginGain { 1.0f };
+    std::atomic<bool> onlyKeys { false }; // A key started the sound.
     std::atomic<bool> chordWanted { false };
     std::atomic<bool> muted { false }, panicking { false };
     std::atomic<float> speed { 1.0f };
@@ -115,15 +111,13 @@ private:
     moodfield::Fade fade;
     moodfield::TestTone tone;
     moodfield::DronePreview drone;
-    moodfield::NoteWeaver weaver;
-    juce::MidiBuffer notes;
     moodfield::ChordWalk chords;
-    moodfield::ToneMotion motion;
-    std::array<std::vector<float>, 2> mix;
+    moodfield::LoopMelody melody;
+    std::array<std::vector<float>, 2> dry, send;
     moodfield::SpaceReverb reverb;
     bool tailIsEmpty = true;
     bool panicSent = false;
-    bool playPlugins (bool playing, int numSamples) noexcept; // Fills mix.
+    void playTracks (bool playing, int numSamples) noexcept; // Fills dry and send.
     moodfield::SafetyStage safety;
     moodfield::MasterStage master;
     juce::int64 lastCallback = 0;

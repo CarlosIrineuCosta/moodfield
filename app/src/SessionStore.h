@@ -1,0 +1,48 @@
+#pragma once
+
+#include "AppFolders.h"
+#include "AudioEngine.h"
+#include "PluginLibrary.h"
+
+/** Saves and opens everything that makes the sound: plugins with their settings, tracks, mood and speed.
+    It does not save the master volume, so a session never opens loud. */
+class SessionStore final : private juce::Timer
+{
+public:
+    SessionStore (AudioEngine&, PluginLibrary&, const AppFolders&);
+    ~SessionStore() override { if (isLoading()) folders.loadingFile().deleteFile(); } // A normal exit is not a crash.
+
+    /** Opens the newest of the last session and the autosave. */
+    void openLast();
+    void saveLast();
+
+    /** Returns the problem, or an empty string. An older session with this name becomes a backup. */
+    juce::String save (const juce::String& name);
+    juce::String open (const juce::String& name);
+    juce::StringArray names() const;
+    juce::String current() const { return currentName; }
+
+    bool isLoading() const { return ! queue.empty(); }
+
+    /** Called when a plugin starts to load, with its name, and at the end, with an empty name. */
+    std::function<void (const juce::String& loading, const juce::String& problem)> onProgress;
+
+private:
+    struct Job { int track; PluginRack::Slot slot; juce::var saved; };
+
+    juce::var describe();
+    void apply (const juce::var&);
+    void loadNext();
+    void report (const juce::String& loading) { if (onProgress) onProgress (loading, problems.joinIntoString (" ")); }
+    juce::File fileFor (const juce::String& name) const;
+    void timerCallback() override;
+
+    AudioEngine& engine;
+    PluginLibrary& library;
+    const AppFolders& folders;
+    std::deque<Job> queue;
+    juce::StringArray problems;
+    juce::String currentName;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (SessionStore)
+};

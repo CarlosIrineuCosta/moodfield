@@ -92,6 +92,8 @@ The owner approved this order on 23 December 2026, after the first plugin sessio
 5. **Play it.** Pads on a MASCHINE MK1 play chords that fit the mood, with hold. Learn links any plugin parameter to any knob.
 6. **Sequencer mode.** One note with a tempo, for instruments with their own sequencer.
 
+State on 23 December 2026: steps 1, 3 and 4 work in the app. Step 2 has Movement, Brightness, Space and Level on the screen. Low octave and the BCR2000 are still open. The owner has not judged the sound of the four tracks yet.
+
 The mood engine of M3 follows step 6. The app keeps its own small mixer. It borrows ideas, but no code, from DAW projects.
 
 ### M1: plugin host
@@ -102,8 +104,8 @@ The mood engine of M3 follows step 6. The app keeps its own small mixer. It borr
 - [x] Cache the scan result. Do not rescan at each start.
 - [ ] Create and destroy plugins on the message thread.
 - [ ] Load one instrument and one insert effect into a layer. Open their own editor windows.
-- [ ] Save and restore the session as JSON, including each plugin's state. Autosave every 60 seconds to a separate file.
-- [ ] When a saved plugin is missing, load the rest of the session and mark the slot as missing.
+- [x] Save and restore the session as JSON, including each plugin's state. Autosave every 60 seconds to a separate file.
+- [x] When a saved plugin is missing, load the rest of the session and mark the slot as missing.
 
 Note and pitch output has two modes per layer:
 

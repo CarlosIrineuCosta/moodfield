@@ -18,6 +18,8 @@ static constexpr std::array<Mood, ChordWalk::numMoods> moods { {
     { { 0, 3, 5, 8, 10 }, { { { 38, 55, 58, 65 }, { 34, 53, 60, 67 }, { 43, 50, 58, 60 }, { 36, 55, 58, 65 } } } }, // Veiled
 } };
 
+const std::array<int, 5>& ChordWalk::scale() const noexcept { return moods[static_cast<std::size_t> (mood)].scale; }
+
 static constexpr double chordSeconds = 24.0, moveSeconds = 7.0;
 
 void ChordWalk::prepare (double sampleRate) noexcept

@@ -4,6 +4,7 @@ add_library(moodfield-core STATIC
     src/DronePreview.cpp
     src/EnvConfig.cpp
     src/Fade.cpp
+    src/LoopMelody.cpp
     src/MasterStage.cpp
     src/NoteWeaver.cpp
     src/SafetyStage.cpp

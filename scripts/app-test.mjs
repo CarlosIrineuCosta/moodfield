@@ -1,4 +1,5 @@
 // Drives the real app through its screen in test mode. No sound reaches the output.
+// The app runs on a hidden desktop, so it shows no window and never takes the keyboard.
 // Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|plugins]
 // Without a part it runs both. They run together, except on an ASIO device, which only one app can use.
 import { spawn } from 'node:child_process';
@@ -38,7 +39,7 @@ const installed = join(process.env.CommonProgramFiles, 'VST3');
 const real = ['Surge XT', 'Surge XT Effects'].map((name) => join(installed, 'Surge Synth Team', `${name}.vst3`)).filter((file) => existsSync(file));
 
 const port = basics ? 9333 : 9334;
-const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi'], {
+const launch = () => spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi', '--hidden-desktop'], {
   cwd: data,
   env: {
     ...process.env,
@@ -48,29 +49,42 @@ const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.ex
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
 });
+let app = launch();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAILED'} ${what}`); failed ||= !ok; };
 
 try {
-  let page;
-  for (let i = 0; i < 60 && !page; ++i) {
-    await sleep(250);
-    const pages = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
-    page = pages.find((p) => p.type === 'page' && p.title === 'Moodfield');
-  }
-  if (!page) throw new Error('The screen did not open');
-
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let id = 0;
+  let socket;
   const waiting = new Map();
   const requests = [];
-  socket.onmessage = ({ data: text }) => {
-    const message = JSON.parse(text);
-    if (message.method === 'Network.requestWillBeSent') requests.push(message.params.request.url);
-    waiting.get(message.id)?.(message.result);
+  const connect = async () => {
+    let page;
+    for (let i = 0; i < 60 && !page; ++i) {
+      await sleep(250);
+      const pages = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
+      page = pages.find((p) => p.type === 'page' && p.title === 'Moodfield');
+    }
+    if (!page) throw new Error('The screen did not open');
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    socket.onmessage = ({ data: text }) => {
+      const message = JSON.parse(text);
+      if (message.method === 'Network.requestWillBeSent') requests.push(message.params.request.url);
+      waiting.get(message.id)?.(message.result);
+    };
   };
+  // Ends the app without a goodbye, as a crash does, and starts it again.
+  const restart = async () => {
+    socket.close();
+    app.kill();
+    await once(app, 'exit');
+    await sleep(1500);
+    app = launch();
+    await connect();
+  };
+  await connect();
   const call = (method, params = {}) => new Promise((resolve) => {
     waiting.set(++id, resolve);
     socket.send(JSON.stringify({ id, method, params }));
@@ -215,12 +229,12 @@ try {
     const load = (name) => run(`document.querySelector('[aria-label="Load ${name}"]').click()`);
     check(await run(`${plugins}.disabled`), 'the plugins cannot start before an instrument is loaded');
     await run(`document.querySelector('.sound').click()`);
-    check(await until(`document.querySelector('#slot-instrument').textContent === 'Surge XT'`, 30000), 'a sound loads its synth');
+    check(await until(`document.querySelector('#slot-0').textContent === 'Surge XT'`, 30000), 'a sound loads its synth');
     check(await until(`${plugins}.textContent.startsWith('Stop')`), 'the sound plays at once');
     await run(`${plugins}.click()`);
     await sleep(500);
     await load('Surge XT Effects');
-    check(await until(`document.querySelector('#slot-effect').textContent === 'Surge XT Effects'`, 30000), 'the effect loads');
+    check(await until(`document.querySelector('#slot-1').textContent === 'Surge XT Effects'`, 30000), 'the effect loads');
     await run(`document.querySelectorAll('.rack button:first-of-type').forEach((b) => b.click())`);
     await sleep(4000);
     await run(`${plugins}.click()`);
@@ -263,6 +277,7 @@ try {
       await run(`(() => { const s = document.querySelector('#${name}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, 0.9); s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       check(await until(`document.querySelector('#${name}').parentElement.querySelector('output').textContent === '90 %'`), `the ${name} control works`);
     }
+    check((await run(`document.querySelector('#dropouts').textContent`)) === '0', `no dropout while the sounds change (${await run(`document.querySelector('#dropouts').textContent`)})`);
     const key = (type) => run(`(() => { const k = document.querySelector('[data-note="62"]'); k.setPointerCapture = () => {}; k.dispatchEvent(new PointerEvent('${type}', { bubbles: true, pointerId: 1 })); })()`);
     await run(`${plugins}.click()`);
     await sleep(500);
@@ -284,8 +299,7 @@ try {
     check((await run(shown)).endsWith('plays C3'), 'two keys share C3 until both are up');
     await pc('keyUp', 'Comma');
     await until(`${shown}.includes('silent')`);
-    await run(`${plugins}.click()`);
-    await sleep(500);
+    check(await run(`${plugins}.textContent.startsWith('Start')`), 'Start stays available while only keys play');
     await run(`${plugins}.click()`);
     await sleep(1500);
     check((await chordNotes()).length >= 4, 'Start plays the chord again after a key started the sound');
@@ -300,9 +314,15 @@ try {
     check(await until(`${shown}.endsWith('plays C4')`), 'Page Up moves the keys up one octave');
     await run(`window.dispatchEvent(new Event('blur'))`);
     check(await until(`${shown}.includes('silent')`), 'leaving the window ends the notes');
-    const oneNote = `[...document.querySelectorAll('.mood')].find((b) => b.textContent === 'One note')`;
-    await run(`${oneNote}.click()`);
-    check(await until(`${oneNote}.getAttribute('aria-pressed') === 'true'`), 'the one-note mode works');
+    const choose = (selector, value) => run(`(() => {
+      const select = document.querySelector('${selector}');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(value)});
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const notesOf = (track) => `document.querySelectorAll('.strip')[${track}].querySelector('.sounding').textContent`;
+    await choose('.strip select', 'one');
+    await run(`${plugins}.click()`);
+    check(await until(`${shown}.endsWith('plays D2')`), 'the one-note mode works');
     await run(`document.querySelector('.sound').click()`);
     await sleep(2500);
     check((await chordNotes()).length >= 4, 'a sound leaves the one-note mode and plays the chord');
@@ -319,8 +339,110 @@ try {
     await sleep(500);
     await peak();
     check((await peak()) === -Infinity, 'the plugins stop');
-    await run(`document.querySelectorAll('.rack button:last-of-type').forEach((b) => b.click())`);
-    check(await until(`document.querySelector('#slot-instrument').textContent === 'Empty'`), 'the plugins can be removed');
+
+    // Three tracks play together. The sound must not stop while a synth loads.
+    const pick = (track) => run(`document.querySelectorAll('.strip .pick')[${track}].click()`);
+    const loaded = `!document.querySelector('#loading') && document.querySelector('#slot-0').textContent === 'Surge XT'`;
+    await run(`${plugins}.click()`);
+    for (const [track, sound] of [[1, 'Basic Pad'], [2, 'Crystals']]) {
+      await pick(track);
+      await sleep(200);
+      await run(`[...document.querySelectorAll('.sound')].find((b) => b.textContent === '${sound}').click()`);
+      check(await until(loaded, 30000), `${sound} loads on track ${track + 1}`);
+    }
+    const stripPeak = (track) => run(`document.querySelectorAll('.strip .meter div')[${track}].style.transform`).then((t) => parseFloat(t.slice(7)));
+    const loudest = async (track, times = 60) => { let top = 0; for (let i = 0; i < times; ++i) { top = Math.max(top, await stripPeak(track)); await sleep(100); } return top; };
+    const sizes = [0, 0, 0, 0];
+    for (let i = 0; i < 50; ++i) {
+      for (let track = 0; track < 4; ++track) {
+        const text = await run(notesOf(track));
+        sizes[track] = Math.max(sizes[track], text === 'Silent' ? 0 : text.split(' ').length);
+      }
+      await sleep(100);
+    }
+    check(sizes[0] >= 4 && sizes[1] >= 1 && sizes[1] <= 2 && sizes[2] >= 1 && sizes[3] === 0, `chord, bass and melody play together (${sizes.join(', ')} notes)`);
+    const levels = await Promise.all([0, 1, 2].map((track) => loudest(track)));
+    check(levels.every((x) => x > 0.05), `three tracks make sound (${levels.map((x) => x.toFixed(2)).join(', ')})`);
+    if (shot) {
+      await run('scrollTo(0, 0)');
+      writeFileSync(shot.replace('.png', '-tracks.png'), Buffer.from((await call('Page.captureScreenshot', { captureBeyondViewport: true, clip: { x: 0, y: 0, width: await run('innerWidth'), height: await run('document.documentElement.scrollHeight'), scale: 1 } })).data, 'base64'));
+    }
+    const press = (kind, track) => run(`document.querySelectorAll('.track-${kind}')[${track}].click()`);
+    await press('solo', 1);
+    await sleep(600);
+    check((await loudest(0, 10)) === 0 && (await loudest(1, 20)) > 0.05, 'Solo leaves one track');
+    await press('solo', 1);
+    await press('mute', 0);
+    await sleep(600);
+    check((await loudest(0, 10)) === 0, 'Mute silences one track');
+    await press('mute', 0);
+    console.log(`       three synths: load ${await run(`document.querySelectorAll('dd')[2].textContent`)}, dropouts ${await run(`document.querySelector('#dropouts').textContent`)}`);
+    check((await run(`document.querySelector('#dropouts').textContent`)) === '0', 'no dropout with three synths');
+
+    const listed = `document.querySelectorAll('.plugins .load').length`;
+    await choose('#plugin-kind', 'Instrument');
+    check(await until(`${listed} === 1`), 'the type filter shows one instrument');
+    await choose('#plugin-kind', '');
+    await choose('#plugin-maker', 'Surge Synth Team');
+    check(await until(`${listed} === 2`), 'the maker filter shows both plugins');
+
+    // Save, change everything, open, and save again. Both files must be equal.
+    const setPan = (track, value) => run(`(() => {
+      const s = document.querySelectorAll('.strip')[${track}].querySelectorAll('input')[1];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, ${value});
+      s.dispatchEvent(new Event('input', { bubbles: true }));
+      s.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    })()`);
+    const panOf = (track) => `document.querySelectorAll('.strip')[${track}].querySelectorAll('output')[1].textContent`;
+    const save = async (name) => {
+      await run(`(() => { const s = document.querySelector('#session-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, '${name}'); s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await sleep(200);
+      await run(`document.querySelector('#save-session').click()`);
+      return until(`[...document.querySelectorAll('#open-session option')].some((o) => o.value === '${name}')`, 8000);
+    };
+    const read = (name) => JSON.parse(readFileSync(join(data, 'sessions', `${name}.json`), 'utf8'));
+    const names3 = `[...document.querySelectorAll('.strip .pick span:not(.small)')].map((x) => x.textContent).join('|')`;
+    await setPan(1, -0.5);
+    await until(`${panOf(1)} === '50 L'`);
+    check(await save('Test A'), 'a session can be saved');
+    await setPan(1, 0.5);
+    await pick(2);
+    await sleep(200);
+    await run(`[...document.querySelectorAll('.sound')].find((b) => b.textContent === 'Drone Music').click()`);
+    await until(`${names3}.includes('Drone Music')`, 10000);
+    await pick(0);
+    await sleep(200);
+    await run(`document.querySelectorAll('.rack button:last-of-type')[1].click()`);
+    check(await until(`document.querySelector('#slot-1').textContent === 'Empty'`), 'an effect can be removed');
+    await choose('#open-session', 'Test A');
+    await sleep(500);
+    check(await until(`!document.querySelector('#loading') && ${names3} === 'Fade To Black|Basic Pad|Crystals|Empty' && ${panOf(1)} === '50 L' && document.querySelector('#slot-1').textContent === 'Surge XT Effects'`, 40000),
+      `the session comes back (${await run(names3)}, ${await run(panOf(1))})`);
+    await sleep(500);
+    await save('Test B');
+    const [a, b] = [read('Test A'), read('Test B')];
+    // Two things may differ: the date of the scan, and the size of a synth window that was open.
+    for (const s of [a, b]) {
+      for (const slot of s.tracks.flatMap((t) => t.slots).filter(Boolean)) slot.plugin = slot.plugin.replace(/infoUpdateTime="\w+"/, '');
+      delete s.tracks[0].slots[0].state;
+    }
+    const differ = a.tracks.flatMap((t, i) => Object.keys(t).filter((k) => JSON.stringify(t[k]) !== JSON.stringify(b.tracks[i][k])).map((k) => `track ${i + 1} ${k}`));
+    check(differ.length === 0 && a.speed === b.speed && a.mood === b.mood, `the plugins get exactly the same settings back (${differ.join(', ') || 'no difference'})`);
+
+    check((await run(`document.querySelector('#dropouts').textContent`)) === '0', `no dropout while a session opens (${await run(`document.querySelector('#dropouts').textContent`)})`);
+
+    await restart();
+    check(await until(`!!document.querySelector('.strip') && !document.querySelector('#loading') && ${names3} === 'Fade To Black|Basic Pad|Crystals|Empty' && ${panOf(1)} === '50 L'`, 40000), 'the session comes back after a restart');
+    check(await run(`${plugins}.textContent.startsWith('Start')`), 'nothing plays by itself after a restart');
+    check(await until(`!${button}.disabled`, 8000), 'the device opens again');
+    await setVolume(-10);
+    await run(`${plugins}.click()`);
+    check((await loudest(0)) > 0.05, 'the session plays after a restart');
+
+    writeFileSync(join(data, 'session-loading.txt'), 'Surge XT');
+    await restart();
+    check(await until(`document.querySelector('.error')?.textContent.includes('Recovered')`, 15000), 'after a crash during loading, the session waits under a new name');
+    check((await run(names3)) === 'Empty|Empty|Empty|Empty', 'the app does not load that plugin again by itself');
   }
   socket.close();
 } catch (error) {

@@ -13,6 +13,10 @@ struct AppFolders
 
     juce::File settingsFile() const { return data.getChildFile ("settings.json"); }
     juce::File windowFile() const   { return data.getChildFile ("window.txt"); }
+    juce::File sessionFile() const  { return data.getChildFile ("session.json"); }
+    juce::File autosaveFile() const { return data.getChildFile ("session-autosave.json"); }
+    juce::File sessions() const     { return data.getChildFile ("sessions"); } // The sessions that the player names.
+    juce::File loadingFile() const  { return data.getChildFile ("session-loading.txt"); }
     juce::File logFile() const      { return data.getChildFile ("logs/moodfield.log"); }
     juce::File webView() const      { return data.getChildFile ("webview2"); }
 };

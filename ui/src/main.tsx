@@ -5,7 +5,7 @@ import './style.css';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type AudioState, type Meters, type MidiState, listen, send, type PluginState, type RackState } from './bridge';
+import { type AudioState, type Meters, type MidiState, listen, type Notes, send, type PluginState, type RackState } from './bridge';
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -39,27 +39,107 @@ addRow(33, 'KeyA'); // A1, below the first C.
 addRow(36, 'KeyZ KeyS KeyX KeyD KeyC KeyV KeyG KeyB KeyH KeyN KeyJ KeyM Comma KeyL Period Semicolon Slash');
 addRow(48, 'KeyQ Digit2 KeyW Digit3 KeyE KeyR Digit5 KeyT Digit6 KeyY Digit7 KeyU KeyI Digit9 KeyO Digit0 KeyP BracketLeft Equal BracketRight');
 
-function Piano({ meters, instrument }: { meters?: Meters; instrument?: string }) {
-  const [hold, setHold] = useState(false);
-  const [held, setHeld] = useState<number[]>([]);
-  const sounding = meters?.source === 'plugins' && meters.playing ? meters.sounding : [];
-  const playing = meters?.playing ?? false;
-  useEffect(() => { if (!playing) setHeld([]); }, [playing]);
+/** A slider that follows the hand at once and the app after that. */
+function Fader(props: { id?: string; label: string; min: number; max: number; step: number; value: number; text: (value: number) => string; onChange: (value: number) => void }) {
+  const [dragged, setDragged] = useState<number>();
+  const value = dragged ?? props.value;
+  const done = () => setTimeout(() => setDragged(undefined), 250); // The app answers ten times each second.
+  return (
+    <label className="slider">
+      <span>{props.label}</span>
+      <input id={props.id} type="range" min={props.min} max={props.max} step={props.step} value={value}
+        onChange={(e) => { const next = Number(e.target.value); setDragged(next); props.onChange(next); }}
+        onPointerUp={done} onKeyUp={done} onBlur={done} />
+      <output>{props.text(value)}</output>
+    </label>
+  );
+}
 
-  const release = (note: number) => { if (!hold) send({ name: 'key', note, down: false }); };
+const percent = (value: number) => `${Math.round(value * 100)} %`;
+const panText = (value: number) => Math.abs(value) < 0.01 ? 'Centre' : `${Math.round(Math.abs(value) * 100)} ${value < 0 ? 'L' : 'R'}`;
+const noteChoices: { value: Notes; text: string }[] = [
+  { value: 'chord', text: 'Chord' }, { value: 'bass', text: 'Bass' }, { value: 'melody', text: 'Melody' },
+  { value: 'one', text: 'One note' }, { value: 'keys', text: 'Only my keys' },
+];
+
+function TrackStrips({ meters, rack, selected, onSelect }: { meters: Meters; rack?: RackState; selected: number; onSelect: (track: number) => void }) {
+  return (
+    <section className="tracks" aria-label="Tracks">
+      {meters.tracks.map((track, i) => {
+        const slots = rack?.tracks[i]?.slots ?? [];
+        const effects = slots.slice(1).filter(Boolean);
+        const level = Math.max(0, Math.min(1, (track.peakDb + 60) / 54));
+        const set = (key: 'level' | 'pan', value: number) => send({ name: 'track', track: i, key, value });
+        return (
+          <div key={i} className={i === selected ? 'strip selected' : 'strip'}>
+            <button className="pick" aria-pressed={i === selected} onClick={() => onSelect(i)}>
+              <strong>Track {i + 1}</strong>
+              <span>{rack?.tracks[i]?.sound || slots[0] || 'Empty'}</span>
+              <span className="small">{effects.join(', ') || 'No effect'}</span>
+            </button>
+            <div className="meter" aria-hidden="true"><div style={{ transform: `scaleX(${level})` }} /></div>
+            <p className="sounding">{track.sounding.map(noteName).join(' ') || 'Silent'}</p>
+            <select aria-label={`Notes of track ${i + 1}`} value={track.notes}
+              onChange={(e) => send({ name: 'track', track: i, key: 'notes', value: e.target.value as Notes })}>
+              {noteChoices.map((c) => <option key={c.value} value={c.value}>{c.text}</option>)}
+            </select>
+            <Fader label="Level" min={-60} max={6} step={1} value={track.level} text={(v) => v <= -60 ? 'Off' : `${v} dB`} onChange={(v) => set('level', v)} />
+            <Fader label="Pan" min={-1} max={1} step={0.05} value={track.pan} text={panText} onChange={(v) => set('pan', v)} />
+            <div className="switches">
+              <button className="track-mute" aria-pressed={track.mute} onClick={() => send({ name: 'track', track: i, key: 'mute', value: !track.mute })}>Mute</button>
+              <button className="track-solo" aria-pressed={track.solo} onClick={() => send({ name: 'track', track: i, key: 'solo', value: !track.solo })}>Solo</button>
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function SessionBar({ rack }: { rack?: RackState }) {
+  const [name, setName] = useState<string>();
+  const text = name ?? rack?.session ?? '';
+  const exists = rack?.sessions.includes(text.trim());
+  return (
+    <section className="session" aria-label="Session">
+      <input id="session-name" type="text" maxLength={80} placeholder="Name of the session" aria-label="Name of the session"
+        value={text} onChange={(e) => setName(e.target.value)} />
+      <button id="save-session" className="plain" disabled={!text.trim() || !!rack?.loading}
+        onClick={() => { send({ name: 'saveSession', session: text.trim() }); setName(undefined); }}>{exists ? 'Save again' : 'Save'}</button>
+      <select id="open-session" aria-label="Open a session" value="" disabled={!rack?.sessions.length || !!rack.loading}
+        onChange={(e) => { setName(undefined); send({ name: 'openSession', session: e.target.value }); }}>
+        <option value="">{rack?.sessions.length ? 'Open a session' : 'No saved session'}</option>
+        {rack?.sessions.map((s) => <option key={s} value={s}>{s}</option>)}
+      </select>
+    </section>
+  );
+}
+
+function Piano({ meters, track, instrument }: { meters?: Meters; track: number; instrument?: string }) {
+  const [hold, setHold] = useState(false);
+  const [heldKeys, setHeldKeys] = useState<Record<number, number[]>>({}); // The held notes of each track.
+  const held = heldKeys[track] ?? [];
+  const setHeld = (notes: number[]) => setHeldKeys((all) => ({ ...all, [track]: notes }));
+  const sounding = meters?.source === 'plugins' && meters.playing ? meters.tracks[track].sounding : [];
+  const playing = meters?.playing ?? false;
+  useEffect(() => { if (!playing) setHeldKeys({}); }, [playing]);
+
+  // A key goes up on the track where it went down.
+  const release = (note: number, on = track) => { if (!hold) send({ name: 'key', track: on, note, down: false }); };
   const press = (note: number) => {
     const down = !(hold && held.includes(note));
     if (hold) setHeld(down ? [...held, note] : held.filter((n) => n !== note));
-    send({ name: 'key', note, down });
+    send({ name: 'key', track, note, down });
   };
   // The listeners stay for the whole session, so they read the newest functions from here.
   const [octave, setOctave] = useState(0);
-  const live = useRef({ press, release, octave, ready: !!instrument });
-  live.current = { press, release, octave, ready: !!instrument };
+  const live = useRef({ press, release, octave, track, ready: !!instrument });
+  live.current = { press, release, octave, track, ready: !!instrument };
   useEffect(() => {
-    const pressed = new Map<string, number>(); // The note of each key, also after an octave change.
+    const pressed = new Map<string, { note: number; track: number }>(); // Of each key, also after an octave or track change.
+    const isDown = (key: { note: number; track: number }) => [...pressed.values()].some((k) => k.note === key.note && k.track === key.track);
     const onDown = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLInputElement && e.target.type === 'search';
+      const typing = e.target instanceof HTMLInputElement && e.target.type !== 'range';
       if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.code === 'PageUp' || e.code === 'PageDown') {
         e.preventDefault();
@@ -70,15 +150,15 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
       if (base === undefined) return;
       e.preventDefault();
       if (e.repeat || pressed.has(e.code) || !live.current.ready) return;
-      const note = base + 12 * live.current.octave;
-      const shared = [...pressed.values()].includes(note); // The two rows overlap.
-      pressed.set(e.code, note);
-      if (!shared) live.current.press(note);
+      const key = { note: base + 12 * live.current.octave, track: live.current.track };
+      const shared = isDown(key); // The two rows overlap.
+      pressed.set(e.code, key);
+      if (!shared) live.current.press(key.note);
     };
     const letGo = (code: string) => {
-      const note = pressed.get(code);
+      const key = pressed.get(code);
       pressed.delete(code);
-      if (note !== undefined && ![...pressed.values()].includes(note)) live.current.release(note);
+      if (key && !isDown(key)) live.current.release(key.note, key.track);
     };
     const onUp = (e: KeyboardEvent) => letGo(e.code);
     const onBlur = () => [...pressed.keys()].forEach(letGo); // A lost key-up must not leave a note on.
@@ -93,8 +173,8 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
   }, []);
 
   const toggleHold = () => {
-    held.forEach((note) => send({ name: 'key', note, down: false }));
-    setHeld([]);
+    Object.entries(heldKeys).forEach(([on, notes]) => notes.forEach((note) => send({ name: 'key', track: Number(on), note, down: false })));
+    setHeldKeys({});
     setHold(!hold);
   };
   return (
@@ -125,56 +205,54 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
   );
 }
 
-function SoundPanel({ rack, meters, ready }: { rack?: RackState; meters?: Meters; ready: boolean }) {
+function TrackPanel({ rack, meters, track, ready }: { rack?: RackState; meters?: Meters; track: number; ready: boolean }) {
+  const mine = rack?.tracks[track];
   return (
-    <section className="sounds" aria-label="Sounds">
-      <h2>Sounds</h2>
+    <section className="sounds" aria-label={`Track ${track + 1}`}>
+      <h2>Track {track + 1}: sound</h2>
       {rack?.sounds.length
         ? <div className="sound-grid">
             {rack.sounds.map((sound) => (
-              <button key={sound} className="mood sound" disabled={!ready || !!rack.loading} aria-pressed={rack.sound === sound}
-                onClick={() => send({ name: 'sound', sound })}>{sound}</button>
+              <button key={sound} className="sound" disabled={!ready || !!rack.loading} aria-pressed={mine?.sound === sound}
+                onClick={() => send({ name: 'sound', track, sound })}>{sound}</button>
             ))}
           </div>
         : <p>Install Surge XT, then scan for plugins.</p>}
-      <Piano meters={meters} instrument={rack?.sound || rack?.instrument} />
-      {(['movement', 'brightness', 'space'] as const).map((name) => (
-        <label key={name} className="slider">
-          <span>{name[0].toUpperCase() + name.slice(1)}</span>
-          <input id={name} type="range" min={0} max={1} step={0.01} value={meters?.[name] ?? 0}
-            onChange={(e) => send({ name, value: Number(e.target.value) })} />
-          <output>{`${Math.round((meters?.[name] ?? 0) * 100)} %`}</output>
-        </label>
+      <Piano meters={meters} track={track} instrument={mine?.sound || mine?.slots[0]} />
+      {(['movement', 'brightness', 'space'] as const).map((key) => (
+        <Fader key={`${track}-${key}`} id={key} label={key[0].toUpperCase() + key.slice(1)} min={0} max={1} step={0.01} value={meters?.tracks[track][key] ?? 0}
+          text={percent} onChange={(value) => send({ name: 'track', track, key, value })} />
       ))}
+      <div className="plugins">
+        <ul className="list rack">
+          {['Instrument', 'Effect 1', 'Effect 2'].map((kind, slot) => (
+            <li key={kind}>
+              <span>{kind}</span>
+              <strong id={`slot-${slot}`}>{mine?.slots[slot] || (mine?.missing[slot] ? `${mine.missing[slot]} is missing` : 'Empty')}</strong>
+              <button className="plain" disabled={!mine?.slots[slot]} onClick={() => send({ name: 'openPlugin', track, slot })}>Open window</button>
+              <button className="plain" disabled={!mine?.slots[slot] && !mine?.missing[slot]} onClick={() => send({ name: 'removePlugin', track, slot })}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }
 
-function RackPanel({ rack }: { rack?: RackState }) {
-  return (
-    <section className="plugins" aria-label="Layer 1">
-      <h2>Layer 1</h2>
-      <ul className="list rack">
-        {(['instrument', 'effect'] as const).map((kind, slot) => (
-          <li key={kind}>
-            <span>{kind === 'instrument' ? 'Instrument' : 'Effect'}</span>
-            <strong id={`slot-${kind}`}>{rack?.[kind] || 'Empty'}</strong>
-            <button className="plain" disabled={!rack?.[kind]} onClick={() => send({ name: 'openPlugin', slot })}>Open window</button>
-            <button className="plain" disabled={!rack?.[kind]} onClick={() => send({ name: 'removePlugin', slot })}>Remove</button>
-          </li>
-        ))}
-      </ul>
-      {rack?.loading && <p role="status">Loading {rack.loading}</p>}
-      {rack?.error && <p className="error" role="alert">{rack.error}</p>}
-    </section>
-  );
-}
+// Fx|Dynamics - Multiband becomes Dynamics - Multiband.
+const kindOf = (p: { kind: string; instrument: boolean }) => p.instrument ? 'Instrument' : p.kind.split('|').slice(1).join(', ') || 'Effect';
 
-function PluginPanel({ library }: { library?: PluginState }) {
+function PluginPanel({ library, track }: { library?: PluginState; track: number }) {
   const [search, setSearch] = useState('');
+  const [maker, setMaker] = useState('');
+  const [kind, setKind] = useState('');
   const plugins = library?.plugins ?? [];
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = plugins.filter((p) => words.every((word) => `${p.name} ${p.maker}`.toLowerCase().includes(word)));
+  const makers = [...new Set(plugins.map((p) => p.maker))].sort();
+  const kinds = [...new Set(plugins.filter((p) => !p.instrument).map(kindOf))].sort();
+  const fits = (p: (typeof plugins)[number]) => (!maker || p.maker === maker)
+    && (!kind || (kind === '*effect' ? !p.instrument : kindOf(p) === kind));
+  const matches = plugins.filter((p) => fits(p) && words.every((word) => `${p.name} ${p.maker}`.toLowerCase().includes(word)));
   const shown = matches.slice(0, 60);
   return (
     <section className="plugins" aria-label="Plugins">
@@ -190,13 +268,25 @@ function PluginPanel({ library }: { library?: PluginState }) {
         </p>
       </div>
       {plugins.length > 0 && (
-        <input id="plugin-search" type="search" placeholder="Search by name or maker" aria-label="Search plugins"
-          value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="filters">
+          <input id="plugin-search" type="search" placeholder="Search by name or maker" aria-label="Search plugins"
+            value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select id="plugin-maker" aria-label="Maker" value={maker} onChange={(e) => setMaker(e.target.value)}>
+            <option value="">All makers</option>
+            {makers.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <select id="plugin-kind" aria-label="Type" value={kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="">All types</option>
+            <option value="Instrument">Instrument</option>
+            <option value="*effect">All effects</option>
+            {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+        </div>
       )}
       <ul className="list">
         {shown.map((p) => (
-          <li key={p.id}><span>{p.name}</span><span>{p.maker}</span><span>{p.instrument ? 'Instrument' : 'Effect'}</span>
-            <button className="plain load" aria-label={`Load ${p.name}`} onClick={() => send({ name: 'loadPlugin', id: p.id })}>Load</button></li>
+          <li key={p.id}><span>{p.name}</span><span>{p.maker}</span><span>{kindOf(p)}</span>
+            <button className="plain load" aria-label={`Load ${p.name}`} onClick={() => send({ name: 'loadPlugin', track, id: p.id })}>Load on {track + 1}</button></li>
         ))}
       </ul>
       {matches.length > shown.length && <p>{matches.length - shown.length} more. Search to find them.</p>}
@@ -277,6 +367,7 @@ function App() {
   const [midi, setMidi] = useState<MidiState>();
   const [rack, setRack] = useState<RackState>();
   const [library, setLibrary] = useState<PluginState>();
+  const [selected, setSelected] = useState(0);
 
   useEffect(() => {
     const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi), listen<RackState>('rack', setRack),
@@ -291,10 +382,10 @@ function App() {
   const ready = meters?.running ?? false;
   const hint = !ready ? 'Choose an output first.'
     : meters?.muted ? 'The output is muted. The sound keeps running.'
-    : meters?.notes === 'one' && meters.source === 'plugins' ? 'The plugin holds one low D. Its own sequencer can play on top.'
-    : meters?.notes === 'keys' && meters.source === 'plugins' ? 'Only your keys play. Press Chord to add the chords.'
-    : meters?.source === 'plugins' ? 'The chord changes by itself. Speed sets how often. Your keys play on top.'
-    : 'The drone is louder than the tone. Moods change one voice at a time.';
+    : playing && meters?.source === 'plugins' && meters.onlyKeys ? 'Only your keys play. Press Start tracks to add the other notes.'
+    : meters?.source === 'drone' && playing ? 'The drone is louder than the tone. Moods change one voice at a time.'
+    : 'The chord changes by itself. Speed sets how often. Your keys play on the selected track.';
+  const hasInstrument = rack?.tracks.some((t) => t.slots[0]) ?? false;
   const devices = state.types.flatMap((t) =>
     t.devices.map((d) => ({ value: JSON.stringify([t.name, d]), text: `${t.name}: ${d}` })));
   const current = state.device ? JSON.stringify([state.type, state.device]) : '';
@@ -328,10 +419,11 @@ function App() {
         <div className="light" style={{ opacity: 0.12 + glow * 0.88 }} aria-hidden="true" />
         <div className="row">
           {(['plugins', 'drone', 'tone'] as const).map((source) => {
-            const active = playing && meters?.source === source;
-            const label = { plugins: 'plugins', drone: 'drone preview', tone: 'test tone' }[source];
+            const active = playing && meters?.source === source && !meters.onlyKeys;
+            const blocked = playing && !active && !(source === 'plugins' && meters?.onlyKeys);
+            const label = { plugins: 'tracks', drone: 'drone preview', tone: 'test tone' }[source];
             return (
-              <button key={source} id={source} className={active ? 'main active' : 'main'} disabled={!ready || (playing && !active) || (source === 'plugins' && !rack?.instrument)}
+              <button key={source} id={source} className={active ? 'main active' : 'main'} disabled={!ready || blocked || (source === 'plugins' && !hasInstrument)}
                 onClick={() => send(active ? { name: 'stop' } : { name: 'start', source })}>
                 {active ? `Stop ${label}` : `Start ${label}`}
               </button>
@@ -344,12 +436,8 @@ function App() {
               onClick={() => send({ name: 'mood', index })}>{mood}</button>
           ))}
         </div>
-        <div className="row" role="group" aria-label="Notes for the plugins">
-          {([['Chord', 'chord'], ['One note', 'one'], ['Only my keys', 'keys']] as const).map(([label, value]) => (
-            <button key={label} className="mood" disabled={!rack?.instrument} aria-pressed={meters?.notes === value}
-              onClick={() => send({ name: 'notes', value })}>{label}</button>
-          ))}
-          <button id="next-chord" className="plain" disabled={!playing || meters?.source !== 'plugins' || meters.notes !== 'chord'}
+        <div className="row">
+          <button id="next-chord" className="plain" disabled={!playing || meters?.source !== 'plugins' || meters.onlyKeys}
             onClick={() => send({ name: 'nextChord' })}>Next chord</button>
         </div>
         <label className="slider">
@@ -361,11 +449,15 @@ function App() {
         <p>{hint}</p>
       </section>
 
-      <SoundPanel rack={rack} meters={meters} ready={ready} />
+      <SessionBar rack={rack} />
+      {rack?.loading && <p id="loading" role="status">Loading {rack.loading}</p>}
+      {rack?.error && <p className="error" role="alert">{rack.error}</p>}
 
-      <RackPanel rack={rack} />
+      {meters && <TrackStrips meters={meters} rack={rack} selected={selected} onSelect={setSelected} />}
 
-      <PluginPanel library={library} />
+      <TrackPanel rack={rack} meters={meters} track={selected} ready={ready} />
+
+      <PluginPanel library={library} track={selected} />
 
       <MidiPanel midi={midi} />
 

@@ -33,8 +33,6 @@ void SpaceReverb::prepare (double sampleRate)
 
     damping = static_cast<float> (1.0 - std::exp (-2.0 * pi * 5200.0 / rate));
     lowCutStep = static_cast<float> (1.0 - std::exp (-2.0 * pi * 180.0 / rate));
-    amountStep = static_cast<float> (1.0 / (rate * 0.1));
-    amount = target;
     reset();
 }
 
@@ -56,11 +54,6 @@ void SpaceReverb::reset() noexcept
     position = 0;
 }
 
-void SpaceReverb::setAmount (float newAmount) noexcept
-{
-    target = std::isfinite (newAmount) ? std::clamp (newAmount, 0.0f, 1.0f) : 0.0f;
-}
-
 float SpaceReverb::Diffuser::process (float input) noexcept
 {
     const auto delayed = data[position];
@@ -79,8 +72,6 @@ void SpaceReverb::process (float* left, float* right, int numSamples) noexcept
 
     for (int n = 0; n < numSamples; ++n)
     {
-        amount += std::clamp (target - amount, -amountStep, amountStep);
-
         // One bad sample would stay in the lines, so stop it here.
         std::array<float, 2> input { std::isfinite (left[n]) ? left[n] : 0.0f, std::isfinite (right[n]) ? right[n] : 0.0f };
         for (std::size_t side = 0; side < 2; ++side)
@@ -116,9 +107,8 @@ void SpaceReverb::process (float* left, float* right, int numSamples) noexcept
             lines[i].data[static_cast<std::size_t> (position)] = input[i % 2] * 0.5f + tap[i] - sum * 0.25f;
         position = (position + 1) & mask;
 
-        const auto wet = amount * 0.7f, dry = 1.0f - amount * 0.6f;
-        left[n] = (std::isfinite (left[n]) ? left[n] : 0.0f) * dry + (tap[0] - tap[2] + tap[4] - tap[6]) * wet;
-        right[n] = (std::isfinite (right[n]) ? right[n] : 0.0f) * dry + (tap[1] - tap[3] + tap[5] - tap[7]) * wet;
+        left[n] = (tap[0] - tap[2] + tap[4] - tap[6]) * 0.7f;
+        right[n] = (tap[1] - tap[3] + tap[5] - tap[7]) * 0.7f;
     }
 }
 }

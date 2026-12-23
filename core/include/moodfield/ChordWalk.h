@@ -29,6 +29,9 @@ public:
     /** MIDI notes. Voice 0 is the bass. */
     const std::array<int, numVoices>& notes() const noexcept { return current; }
 
+    /** The scale of the mood, in semitones above D. */
+    const std::array<int, 5>& scale() const noexcept;
+
 private:
     void choose (int newChord, double secondsBetweenVoices) noexcept;
     void moveOneVoice() noexcept;

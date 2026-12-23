@@ -3,6 +3,7 @@
 #include <moodfield/DronePreview.h>
 #include <moodfield/EnvConfig.h>
 #include <moodfield/Fade.h>
+#include <moodfield/LoopMelody.h>
 #include <moodfield/MasterStage.h>
 #include <moodfield/NoteWeaver.h>
 #include <moodfield/SafetyStage.h>
@@ -368,7 +369,6 @@ static void reverbIsLongAndStable()
     for (double rate : { 44100.0, 48000.0, 96000.0 })
     {
         SpaceReverb reverb;
-        reverb.setAmount (1.0f);
         reverb.prepare (rate);
         const auto second = static_cast<int> (rate);
         std::vector<float> left (static_cast<std::size_t> (second)), right (left.size());
@@ -402,13 +402,6 @@ static void reverbIsLongAndStable()
         reverb.reset();
         CHECK (run (0.0f) == 0.0);
     }
-
-    SpaceReverb dry;
-    dry.setAmount (0.0f);
-    dry.prepare (48000.0);
-    std::vector<float> left (480, 0.3f), right (480, -0.2f);
-    dry.process (left.data(), right.data(), 480);
-    CHECK (left[479] == 0.3f && right[479] == -0.2f);
 }
 
 static void keysShareNotesWithTheChord()
@@ -475,6 +468,49 @@ static void chordsMoveInEveryMoodAndNeverClash()
     walk.nextChord();
     walk.process (96000);
     CHECK (walk.notes()[0] != start[0]);
+}
+
+static void melodyIsSparseAndStaysInTheScale()
+{
+    const std::array<int, 5> scale { 0, 3, 5, 7, 10 };
+    LoopMelody melody;
+    melody.prepare (48000.0);
+    auto last = melody.notes();
+    int starts = 0, outside = 0, silent = 0, doubles = 0;
+    double firstNote = -1.0, wait = 0.0, longestWait = 0.0;
+    std::vector<int> line;
+    for (int block = 0; block < 100 * 600; ++block) // Ten minutes.
+    {
+        melody.process (scale, 1.0f, 480);
+        const auto now = melody.notes();
+        wait += 0.01;
+        for (std::size_t i = 0; i < now.size(); ++i)
+        {
+            for (std::size_t k = i + 1; k < now.size(); ++k)
+                doubles += now[i] >= 0 && now[i] == now[k];
+            if (now[i] == last[i] || now[i] < 0)
+                continue;
+            ++starts;
+            longestWait = std::max (longestWait, wait);
+            wait = 0.0;
+            line.push_back (now[i]);
+            if (firstNote < 0.0)
+                firstNote = block * 0.01;
+            outside += now[i] < 62 || now[i] > 86 || std::find (scale.begin(), scale.end(), (now[i] - 62) % 12) == scale.end();
+        }
+        silent += std::all_of (now.begin(), now.end(), [] (int n) { return n < 0; });
+        last = now;
+    }
+    std::cout << "melody in ten minutes: " << starts << " notes, first after " << firstNote << " s, longest wait " << longestWait << " s, silent " << silent / 600 << " %\n";
+    CHECK (starts > 100 && starts < 600);
+    CHECK (outside == 0 && doubles == 0);
+    CHECK (firstNote < 2.0 && longestWait < 20.0);
+
+    // No group of 16 notes comes back at once.
+    int repeats = 0;
+    for (std::size_t i = 0; i + 32 <= line.size(); ++i)
+        repeats += std::equal (line.begin() + static_cast<std::ptrdiff_t> (i), line.begin() + static_cast<std::ptrdiff_t> (i + 16), line.begin() + static_cast<std::ptrdiff_t> (i + 16));
+    CHECK (repeats == 0);
 }
 
 static void toneMotionMovesAndStaysSafe()
@@ -592,6 +628,7 @@ int main()
     reverbIsLongAndStable();
     keysShareNotesWithTheChord();
     chordsMoveInEveryMoodAndNeverClash();
+    melodyIsSparseAndStaysInTheScale();
     toneMotionMovesAndStaysSafe();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";

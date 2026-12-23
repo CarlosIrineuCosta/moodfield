@@ -16,7 +16,9 @@ target_sources(moodfield PRIVATE
     src/MainView.cpp
     src/MidiMonitor.cpp
     src/PluginLibrary.cpp
-    src/PluginRack.cpp)
+    src/PluginRack.cpp
+    src/SessionStore.cpp
+    src/Track.cpp)
 
 target_compile_definitions(moodfield PRIVATE
     JUCE_ASIO=1

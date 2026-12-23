@@ -27,11 +27,11 @@ PluginRack::PluginRack()
 
 PluginRack::~PluginRack()
 {
-    for (auto slot : { effect, instrument })
+    for (auto slot : { effect2, effect1, instrument })
         remove (slot);
 }
 
-String PluginRack::load (Slot slot, const PluginDescription& description)
+String PluginRack::load (Slot slot, const PluginDescription& description, const MemoryBlock& state)
 {
     String error;
     auto plugin = formats.createPluginInstance (description, rate, block, error);
@@ -43,10 +43,26 @@ String PluginRack::load (Slot slot, const PluginDescription& description)
     if (plugin->getMainBusNumOutputChannels() < 1)
         return "The plugin has no audio output";
 
+    if (! state.isEmpty())
+        plugin->setStateInformation (state.getData(), (int) state.getSize());
+
     remove (slot);
     slots[slot].plugin = std::move (plugin);
     attach (slot);
     return {};
+}
+
+MemoryBlock PluginRack::getState (Slot slot) const
+{
+    MemoryBlock state;
+    if (has (slot))
+        slots[slot].plugin->getStateInformation (state);
+    return state;
+}
+
+PluginDescription PluginRack::description (Slot slot) const
+{
+    return has (slot) ? slots[slot].plugin->getPluginDescription() : PluginDescription();
 }
 
 void PluginRack::remove (Slot slot)
@@ -81,7 +97,11 @@ bool PluginRack::loadSurgePreset (const File& file)
     xml->deleteAllChildElementsWithTagName ("IEditController");
     state.reset();
     AudioProcessor::copyXmlToBinary (*xml, state);
+    // Surge blocks its audio while it changes the preset. The other tracks must not wait for it.
+    if (! detach (instrument))
+        return false;
     synth.setStateInformation (state.getData(), (int) state.getSize());
+    attach (instrument);
     return true;
 }
 
@@ -99,9 +119,18 @@ void PluginRack::openWindow (Slot slot, Point<int> position)
 void PluginRack::attach (Slot slot)
 {
     auto& item = slots[slot];
+    MidiBuffer noNotes;
     item.plugin->setRateAndBufferSizeDetails (rate, block);
     item.plugin->prepareToPlay (rate, block);
     item.buffer.setSize (jmax (2, item.plugin->getTotalNumInputChannels(), item.plugin->getTotalNumOutputChannels()), block);
+
+    // The first blocks after a change can be slow. Let them pass here, not on the audio thread.
+    for (int i = 0; i < 8; ++i)
+    {
+        noNotes.clear();
+        item.buffer.clear();
+        item.plugin->processBlock (item.buffer, noNotes);
+    }
     item.live = item.plugin.get();
 }
 
@@ -127,7 +156,7 @@ void PluginRack::prepare (double sampleRate, int blockSize)
     running = false;
     rate = sampleRate;
     block = blockSize;
-    for (auto slot : { instrument, effect })
+    for (auto slot : allSlots)
         if (has (slot) && detach (slot))
             attach (slot);
     running = true;
@@ -135,7 +164,7 @@ void PluginRack::prepare (double sampleRate, int blockSize)
 
 void PluginRack::restart()
 {
-    for (auto slot : { instrument, effect })
+    for (auto slot : allSlots)
         if (has (slot) && detach (slot))
             attach (slot);
 }
@@ -154,18 +183,23 @@ const float* const* PluginRack::process (MidiBuffer& midi, int numSamples) noexc
             view.copyFrom (1, 0, view, 0, 0, numSamples);
         result = source.getArrayOfReadPointers();
 
-        auto* insert = slots[effect].live.load();
-        auto& target = slots[effect].buffer;
-        if (insert != nullptr && numSamples <= target.getNumSamples())
+        auto* previous = &source;
+        for (auto slot : { effect1, effect2 })
         {
+            auto* insert = slots[slot].live.load();
+            auto& target = slots[slot].buffer;
+            if (insert == nullptr || numSamples > target.getNumSamples())
+                continue;
+
             AudioBuffer<float> through (target.getArrayOfWritePointers(), target.getNumChannels(), numSamples);
             through.clear();
             for (int c = 0; c < 2; ++c)
-                through.copyFrom (c, 0, view, c, 0, numSamples);
+                through.copyFrom (c, 0, *previous, c, 0, numSamples);
             noMidi.clear();
             insert->processBlock (through, noMidi);
             if (insert->getMainBusNumOutputChannels() == 1)
                 through.copyFrom (1, 0, through, 0, 0, numSamples);
+            previous = &target;
             result = target.getArrayOfReadPointers();
         }
     }

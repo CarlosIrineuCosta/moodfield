@@ -8,10 +8,10 @@ Read on 23 December 2026. It is a firmware for the M-VAVE FM-1 that plays by its
 
 | Pattern | How it works | Moodfield |
 |---|---|---|
-| Four roles | A pad, bells, a bass and a soft pulse share one scale and one chord. | Planned with the four tracks |
+| Four roles | A pad, bells, a bass and a soft pulse share one scale and one chord. | Done for chord, bass and melody. The pulse is open |
 | Chords that travel | The chord moves to another step of the scale after 20 seconds to 5 minutes. Close, strong steps are more likely. | Done, with four written chords for each mood |
 | Voices that breathe | Four pad voices swell and fade. Their cycles have a ratio of 1, 1.21, 1.43 and 1.67. A voice takes its new note when it starts a breath. | Next. Our voices change one at a time, but they do not breathe yet |
-| Loops that slide | Four bell loops last 13, 17, 23 and 29 beats, so the melody almost never repeats. A loop holds 0 to 5 notes. | Planned with the four tracks |
+| Loops that slide | Four bell loops last 13, 17, 23 and 29 beats, so the melody almost never repeats. A loop holds 0 to 5 notes. | Done as Melody, with our own code and two notes in each loop |
 | Slow random motion | Pitch, position and echo glide to a new random point every 7 to 40 seconds. | Done for tone, position and level (Movement) |
 | A tide | Over minutes, everything moves between sparse and full. | Planned |
 | Rests | A layer sometimes stays silent for a few bars. | Planned |

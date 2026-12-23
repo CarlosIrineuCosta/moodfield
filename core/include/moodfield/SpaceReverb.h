@@ -6,15 +6,13 @@
 namespace moodfield
 {
 /** A long, soft reverb for pads: eight crossed delay lines that move slowly.
+    It returns only the reverb, so that several tracks can share it.
     prepare() allocates. process() never allocates and never locks. */
 class SpaceReverb
 {
 public:
     void prepare (double sampleRate);
     void reset() noexcept;
-
-    /** 0 is dry and 1 is mostly reverb. */
-    void setAmount (float newAmount) noexcept;
     void process (float* left, float* right, int numSamples) noexcept;
 
 private:
@@ -36,7 +34,6 @@ private:
     std::array<std::array<Diffuser, 3>, 2> diffusers {};
     std::array<float, 2> lowCut {};
     int position = 0;
-    float amount = 0.0f, target = 0.0f, amountStep = 1.0f;
     float damping = 0.5f, lowCutStep = 0.01f, depth = 0.0f;
 };
 }

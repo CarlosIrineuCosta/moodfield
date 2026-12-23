@@ -15,16 +15,28 @@ export interface AudioState {
   error: string;
 }
 
+export type Notes = 'chord' | 'bass' | 'melody' | 'one' | 'keys';
+
+export interface TrackMeters {
+  notes: Notes;
+  mute: boolean;
+  solo: boolean;
+  level: number;
+  pan: number;
+  space: number;
+  movement: number;
+  brightness: number;
+  peakDb: number;
+  sounding: number[];
+}
+
 export interface Meters {
   running: boolean;
   playing: boolean;
   source: 'tone' | 'drone' | 'plugins';
   mood: number;
-  notes: 'chord' | 'one' | 'keys';
-  sounding: number[];
-  space: number;
-  brightness: number;
-  movement: number;
+  onlyKeys: boolean;
+  tracks: TrackMeters[];
   muted: boolean;
   speed: number;
   volumeDb: number;
@@ -46,26 +58,36 @@ export interface PluginState {
   done: number;
   total: number;
   // The app sends the lists only when they change.
-  plugins?: { id: string; name: string; maker: string; instrument: boolean }[];
+  plugins?: { id: string; name: string; maker: string; instrument: boolean; kind: string }[];
   skipped?: { file: string; name: string; reason: string }[];
 }
 
-export interface RackState { instrument: string; effect: string; loading: string; error: string; sound: string; sounds: string[] }
+export interface RackState {
+  // Three slots: the instrument and two effects. A missing plugin is saved, but it did not load.
+  tracks: { sound: string; slots: string[]; missing: string[] }[];
+  loading: string;
+  error: string;
+  sounds: string[];
+  session: string;
+  sessions: string[];
+}
 
 export type Command =
   | { name: 'state' | 'rescan' | 'stop' }
   | { name: 'start'; source: 'tone' | 'drone' | 'plugins' }
   | { name: 'mood'; index: number }
   | { name: 'panic' | 'scanPlugins' | 'cancelScan' }
-  | { name: 'loadPlugin'; id: string }
-  | { name: 'openPlugin' | 'removePlugin'; slot: number }
+  | { name: 'loadPlugin'; track: number; id: string }
+  | { name: 'openPlugin' | 'removePlugin'; track: number; slot: number }
   | { name: 'retryPlugin'; file: string }
   | { name: 'mute'; value: boolean }
-  | { name: 'notes'; value: Meters['notes'] }
-  | { name: 'key'; note: number; down: boolean }
-  | { name: 'space' | 'brightness' | 'movement'; value: number }
+  | { name: 'track'; track: number; key: 'notes'; value: Notes }
+  | { name: 'track'; track: number; key: 'mute' | 'solo'; value: boolean }
+  | { name: 'track'; track: number; key: 'level' | 'pan' | 'space' | 'movement' | 'brightness'; value: number }
+  | { name: 'saveSession' | 'openSession'; session: string }
+  | { name: 'key'; track: number; note: number; down: boolean }
   | { name: 'nextChord' }
-  | { name: 'sound'; sound: string }
+  | { name: 'sound'; track: number; sound: string }
   | { name: 'speed'; value: number }
   | { name: 'volume'; db: number }
   | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };
