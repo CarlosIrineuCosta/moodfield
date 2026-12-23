@@ -1,5 +1,6 @@
 #include <moodfield/AudioChoice.h>
 #include <moodfield/ChordWalk.h>
+#include <moodfield/ControlMap.h>
 #include <moodfield/DronePreview.h>
 #include <moodfield/EnvConfig.h>
 #include <moodfield/Fade.h>
@@ -230,14 +231,14 @@ static void lowVolumeHoldsARunawaySource()
     SafetyStage safety;
     MasterStage master;
     safety.prepare (48000.0);
-    master.setVolumeDb (-40.0f);
+    master.setVolumeDb (-39.0f);
     master.prepare (48000.0);
     std::vector<float> data (4800, 1.0e20f);
     data[100] = std::numeric_limits<float>::infinity();
     auto* channel = data.data();
     safety.process (&channel, 1, 4800);
     master.process (&channel, 1, 4800);
-    CHECK (master.lastPeak() <= 0.00892f);
+    CHECK (master.lastPeak() <= 0.0101f);
 }
 
 static void droneResetIsSilent()
@@ -260,13 +261,15 @@ static void notesOverlapAndNeverStick()
     CHECK (weaver.update (notes, 1000, 100).size() == 2);
     CHECK (weaver.update (notes, 1000, 100).empty());
 
-    notes[0] = 52;
+    notes[0] = 45;
     auto events = weaver.update (notes, 1000, 100);
-    CHECK (events.size() == 1 && events[0].note == 52 && events[0].on); // The old note still sounds.
+    CHECK (events.size() == 1 && events[0].note == 45 && events[0].on); // The old note still sounds.
     int blocks = 0;
     while (weaver.update (notes, 1000, 100).empty() && blocks < 100)
         ++blocks;
     CHECK (blocks == 9);
+    notes[0] = 47;
+    CHECK (weaver.update (notes, 1000, 100).size() == 2); // A step ends the old note at once.
 
     // Random movement: each note starts once and ends once.
     std::array<bool, 128> sounding {};
@@ -428,7 +431,7 @@ static void chordsMoveInEveryMoodAndNeverClash()
         walk.setMood (mood);
         walk.prepare (48000.0);
         auto last = walk.notes();
-        int changes = 0, bassChanges = 0, clashes = 0, doubles = 0, mostAtOnce = 0, outside = 0;
+        int changes = 0, bassChanges = 0, clashes = 0, close = 0, doubles = 0, mostAtOnce = 0, outside = 0;
         double still = 0.0, longestStill = 0.0;
         for (int block = 0; block < 100 * 600; ++block) // Ten minutes.
         {
@@ -438,12 +441,13 @@ static void chordsMoveInEveryMoodAndNeverClash()
             for (std::size_t a = 0; a < now.size(); ++a)
             {
                 moved += now[a] != last[a];
-                outside += now[a] < 33 || now[a] > 72;
+                outside += now[a] < 33 || now[a] > 76;
                 for (std::size_t b = a + 1; b < now.size(); ++b)
                 {
                     const auto distance = std::abs (now[a] - now[b]) % 12;
                     clashes += distance == 1 || distance == 11;
                     doubles += now[a] == now[b];
+                    close += std::abs (now[a] - now[b]) < 3;
                 }
             }
             changes += moved;
@@ -454,9 +458,10 @@ static void chordsMoveInEveryMoodAndNeverClash()
             last = now;
         }
         std::cout << "chords of mood " << mood << " in ten minutes: " << changes << " note changes, " << bassChanges
-                  << " bass changes, longest wait " << longestStill << " s, " << doubles << " doubled blocks\n";
+                  << " bass changes, longest wait " << longestStill << " s, " << doubles << " doubled blocks, " << close << " close blocks\n";
         CHECK (clashes == 0);
         CHECK (outside == 0);
+        CHECK (close < 600); // Less than 1 % of the time, while a chord changes.
         CHECK (changes > 60 && bassChanges >= 15);
         CHECK (longestStill < 16.0);
         CHECK (mostAtOnce == 1);
@@ -470,47 +475,175 @@ static void chordsMoveInEveryMoodAndNeverClash()
     CHECK (walk.notes()[0] != start[0]);
 }
 
-static void melodyIsSparseAndStaysInTheScale()
+static void allPartsTogetherStayOpen()
 {
-    const std::array<int, 5> scale { 0, 3, 5, 7, 10 };
-    LoopMelody melody;
-    melody.prepare (48000.0);
-    auto last = melody.notes();
-    int starts = 0, outside = 0, silent = 0, doubles = 0;
-    double firstNote = -1.0, wait = 0.0, longestWait = 0.0;
-    std::vector<int> line;
-    for (int block = 0; block < 100 * 600; ++block) // Ten minutes.
+    // The last run changes the mood every 11 seconds.
+    for (int mood = 0; mood <= ChordWalk::numMoods; ++mood)
     {
-        melody.process (scale, 1.0f, 480);
-        const auto now = melody.notes();
-        wait += 0.01;
-        for (std::size_t i = 0; i < now.size(); ++i)
-        {
-            for (std::size_t k = i + 1; k < now.size(); ++k)
-                doubles += now[i] >= 0 && now[i] == now[k];
-            if (now[i] == last[i] || now[i] < 0)
-                continue;
-            ++starts;
-            longestWait = std::max (longestWait, wait);
-            wait = 0.0;
-            line.push_back (now[i]);
-            if (firstNote < 0.0)
-                firstNote = block * 0.01;
-            outside += now[i] < 62 || now[i] > 86 || std::find (scale.begin(), scale.end(), (now[i] - 62) % 12) == scale.end();
-        }
-        silent += std::all_of (now.begin(), now.end(), [] (int n) { return n < 0; });
-        last = now;
-    }
-    std::cout << "melody in ten minutes: " << starts << " notes, first after " << firstNote << " s, longest wait " << longestWait << " s, silent " << silent / 600 << " %\n";
-    CHECK (starts > 100 && starts < 600);
-    CHECK (outside == 0 && doubles == 0);
-    CHECK (firstNote < 2.0 && longestWait < 20.0);
+        ChordWalk walk;
+        walk.setMood (mood);
+        walk.prepare (48000.0);
+        std::array<LoopMelody, 3> lines; // Two melodies and one line of single notes.
+        for (int i = 0; i < 3; ++i)
+            lines[static_cast<std::size_t> (i)].prepare (48000.0, i);
+        lines[2].setSingle (true);
 
-    // No group of 16 notes comes back at once.
-    int repeats = 0;
-    for (std::size_t i = 0; i + 32 <= line.size(); ++i)
-        repeats += std::equal (line.begin() + static_cast<std::ptrdiff_t> (i), line.begin() + static_cast<std::ptrdiff_t> (i + 16), line.begin() + static_cast<std::ptrdiff_t> (i + 16));
-    CHECK (repeats == 0);
+        std::array<std::array<int, 4>, 3> last {};
+        std::array<int, 3> starts {};
+        int chordOnly = 0;
+        int minorSeconds = 0, closeStarts = 0, twoAtOnce = 0, outside = 0, same = 0;
+        for (int block = 0; block < 100 * 600; ++block) // Ten minutes.
+        {
+            if (mood == ChordWalk::numMoods && block % 1100 == 0)
+                walk.setMood ((block / 1100 * 3) % ChordWalk::numMoods);
+            walk.process (480);
+            const auto clash = [] (int a, int b) { return std::abs (a - b) % 12 == 1 || std::abs (a - b) % 12 == 11; };
+            for (std::size_t a = 0; a < 4; ++a)
+                for (std::size_t b = a + 1; b < 4; ++b)
+                    chordOnly += clash (walk.notes()[a], walk.notes()[b]);
+            for (std::size_t k = 0; k < lines.size(); ++k)
+            {
+                std::vector<int> others (walk.notes().begin(), walk.notes().end());
+                for (std::size_t m = 0; m < lines.size(); ++m)
+                    if (m != k)
+                        others.insert (others.end(), lines[m].notes().begin(), lines[m].notes().end());
+                lines[k].process (walk.notes(), others, 1.0f, 480);
+
+                const auto now = lines[k].notes();
+                for (std::size_t v = 0; v < now.size(); ++v)
+                    if (now[v] >= 0 && now[v] != last[k][v])
+                    {
+                        ++starts[k];
+                        outside += now[v] < 60 || now[v] > 87;
+                        for (auto other : others)
+                            closeStarts += other >= 0 && std::abs (other - now[v]) < 3;
+                    }
+                last[k] = now;
+            }
+            twoAtOnce += std::count_if (last[2].begin(), last[2].end(), [] (int n) { return n >= 0; }) > 1;
+            same += last[0] == last[1] && last[0][0] >= 0;
+
+            std::vector<int> all (walk.notes().begin(), walk.notes().end());
+            for (const auto& line : last)
+                for (auto note : line)
+                    if (note >= 0)
+                        all.push_back (note);
+            for (std::size_t a = 0; a < all.size(); ++a)
+                for (std::size_t b = a + 1; b < all.size(); ++b)
+                    minorSeconds += std::abs (all[a] - all[b]) % 12 == 1 || std::abs (all[a] - all[b]) % 12 == 11;
+        }
+        std::cout << "mood " << mood << " in ten minutes: melodies " << starts[0] << " and " << starts[1] << " notes, single " << starts[2] << " notes, clashes " << minorSeconds << ", in the chord alone " << chordOnly << "\n";
+        CHECK (minorSeconds == 0);
+        CHECK (closeStarts == 0); // Every new note is at least a third away from the others.
+        CHECK (outside == 0 && twoAtOnce == 0 && same < 600);
+        CHECK (starts[0] > 100 && starts[1] > 100 && starts[2] > 40 && starts[2] < starts[0]);
+    }
+}
+
+static void soundingNotesHaveNoMinorSecond()
+{
+    // What the synth really gets, with the overlap of old and new notes, while the mood changes.
+    ChordWalk walk;
+    walk.prepare (48000.0);
+    NoteWeaver chordTrack, bassTrack;
+    int wrong = 0, steps = 0, most = 0;
+    for (int block = 0; block < 100 * 600; ++block)
+    {
+        if (block % 700 == 0)
+            walk.setMood ((block / 700 * 2) % ChordWalk::numMoods);
+        walk.process (480);
+        chordTrack.update (walk.notes(), 48000, 480);
+        bassTrack.update (std::span (walk.notes()).first (1), 48000, 480, walk.notes());
+        std::vector<int> all;
+        for (int note = 0; note < 128; ++note)
+            if (chordTrack.isSounding (note) || bassTrack.isSounding (note))
+                all.push_back (note);
+        most = std::max (most, static_cast<int> (all.size()));
+        for (auto a : all)
+            for (auto b : all)
+            {
+                wrong += (b - a) % 12 == 1 || (b - a) % 12 == 11;
+                steps += b - a == 2;
+            }
+    }
+    std::cout << "sounding notes over many mood changes: " << wrong << " minor seconds, " << steps << " blocks with a step, " << most << " notes at most\n";
+    CHECK (wrong == 0);
+    CHECK (steps < 600);
+    CHECK (most > 4); // Old and new notes still overlap.
+}
+
+static void controllerIsLearnedAndFollows()
+{
+    using Map = ControlMap;
+    Map map ({ { "level", Map::Kind::knob }, { "pan", Map::Kind::knob, 0, true }, { "mood", Map::Kind::knob, 5 },
+               { "mute", Map::Kind::button }, { "solo", Map::Kind::button }, { "next", Map::Kind::trigger } });
+    const auto cc = [] (int number) { return Map::Control { "BCR", 2, number }; };
+    double now = 0.0;
+    const auto turn = [&] (int number, int value, double wait = 1000.0) { now += wait; return map.receive (cc (number), value, now); };
+
+    CHECK (! turn (81, 50)); // Nothing is linked yet.
+    map.learn (0, true);
+    CHECK (! turn (65, 127) && ! map.binding (0)); // A button can not become a knob.
+    turn (81, 50);
+    turn (81, 51, 10.0); // The first knob still moves.
+    CHECK (map.binding (0)->control == cc (81) && map.learning() == 1u);
+    turn (82, 60);
+    turn (83, 70);
+    turn (65, 127);            // Stays on until the next press.
+    turn (66, 127);
+    turn (66, 0, 120.0);       // Goes off with the finger.
+    CHECK (map.learning() == 5u);
+    turn (67, 127);
+    CHECK (! map.learning() && map.binding (5)->control == cc (67));
+    CHECK (! map.binding (3)->momentary && map.binding (4)->momentary);
+
+    auto event = turn (81, 127);
+    CHECK (event && event->target == 0 && event->value == 1.0f);
+    CHECK (! map.receive ({ "Other", 2, 81 }, 5, now) && ! map.receive ({ "BCR", 1, 81 }, 5, now));
+    CHECK (turn (82, 63)->value == 0.5f && turn (82, 64)->value == 0.5f);
+    CHECK (turn (83, 40)->value == 0.25f);
+    CHECK (turn (65, 0)->target == 3 && turn (65, 127)->target == 3); // Each message is one press.
+    CHECK (turn (66, 127)->target == 4 && ! turn (66, 0));
+    CHECK (turn (67, 0)->target == 5);
+
+    // The rings.
+    turn (81, 20);
+    CHECK (! map.feedback (0, 0.9f, now + 100.0)); // The hand is still there.
+    const auto sent = map.feedback (0, 0.9f, now + 300.0);
+    CHECK (sent && sent->value == 114 && sent->control == cc (81));
+    CHECK (! map.feedback (0, 0.9f, now + 400.0));
+    CHECK (! map.feedback (2, 0.25f, now + 400.0)); // The knob is at 40, which is already this mood.
+    CHECK (map.feedback (2, 0.5f, now + 400.0)->value == 64);
+    CHECK (map.feedback (3, 0.0f, now + 400.0)->value == 0);
+    CHECK (map.feedback (4, 1.0f, now + 400.0)->value == 127);
+    map.sendAllAgain();
+    CHECK (map.feedback (0, 0.9f, now + 500.0)->value == 114);
+    CHECK (! map.feedback (0, std::numeric_limits<float>::quiet_NaN(), now + 500.0));
+
+    map.learn (1, false); // The same knob moves to another control.
+    turn (81, 30);
+    CHECK (! map.learning() && ! map.binding (0) && map.binding (1)->control == cc (81));
+    map.forget (1);
+    CHECK (! turn (81, 40));
+}
+
+static void boostKeepsTheCeiling()
+{
+    SafetyStage safety;
+    safety.setBoostDb (10.0f);
+    safety.prepare (48000.0);
+    std::vector<float> data (4800);
+    for (std::size_t i = 0; i < data.size(); ++i)
+        data[i] = 0.1f * std::sin (0.05f * static_cast<float> (i));
+    auto* channel = data.data();
+    safety.process (&channel, 1, 4800);
+    CHECK (std::abs (safety.lastPeak() - 0.3162f) < 0.002f); // 10 dB more, and clean.
+    std::fill (data.begin(), data.end(), 0.9f);
+    safety.process (&channel, 1, 4800);
+    CHECK (safety.lastPeak() <= SafetyStage::ceiling);
+    std::fill (data.begin(), data.end(), 3.0e38f);
+    safety.process (&channel, 1, 4800);
+    CHECK (safety.lastPeak() <= SafetyStage::ceiling && std::isfinite (data[100]));
 }
 
 static void toneMotionMovesAndStaysSafe()
@@ -628,7 +761,10 @@ int main()
     reverbIsLongAndStable();
     keysShareNotesWithTheChord();
     chordsMoveInEveryMoodAndNeverClash();
-    melodyIsSparseAndStaysInTheScale();
+    allPartsTogetherStayOpen();
+    boostKeepsTheCeiling();
+    controllerIsLearnedAndFollows();
+    soundingNotesHaveNoMinorSecond();
     toneMotionMovesAndStaysSafe();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";

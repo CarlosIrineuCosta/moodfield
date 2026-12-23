@@ -102,8 +102,16 @@ void MidiMonitor::add (const String& identifier, const MidiMessage& message)
             if (recent.size() > 8)
                 recent.pop_back();
             changed = true;
+            if (message.isController() && controllers.size() < 4096)
+                controllers.push_back ({ port->name, message.getChannel(), message.getControllerNumber(), message.getControllerValue() });
         }
     }
+}
+
+std::vector<MidiMonitor::Controller> MidiMonitor::takeControllers()
+{
+    const ScopedLock sl (lock);
+    return std::exchange (controllers, {});
 }
 
 var MidiMonitor::takeChanges (bool evenIfUnchanged)

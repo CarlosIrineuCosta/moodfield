@@ -10,8 +10,15 @@ void SafetyStage::prepare (double sampleRate) noexcept
     gain = 1.0f;
     peak = 0.0f;
     bad = 0;
+    boost = boostTarget;
+    boostStep = static_cast<float> (1.0 / std::max (1.0, sampleRate * 0.05));
     constexpr double releaseSeconds = 0.1;
     release = static_cast<float> (1.0 - std::exp (-1.0 / std::max (1.0, sampleRate * releaseSeconds)));
+}
+
+void SafetyStage::setBoostDb (float db) noexcept
+{
+    boostTarget = std::isfinite (db) ? std::pow (10.0f, std::clamp (db, 0.0f, 10.0f) / 20.0f) : 1.0f;
 }
 
 void SafetyStage::process (float* const* channels, int numChannels, int numSamples) noexcept
@@ -21,10 +28,12 @@ void SafetyStage::process (float* const* channels, int numChannels, int numSampl
     for (int i = 0; i < numSamples; ++i)
     {
         float loudest = 0.0f;
+        boost += std::clamp (boostTarget - boost, -boostStep, boostStep);
 
         for (int c = 0; c < numChannels; ++c)
         {
             auto& sample = channels[c][i];
+            sample *= boost;
             if (! std::isfinite (sample))
             {
                 sample = 0.0f;

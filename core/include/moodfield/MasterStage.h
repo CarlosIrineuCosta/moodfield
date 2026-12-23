@@ -8,7 +8,7 @@ namespace moodfield
 class MasterStage
 {
 public:
-    static constexpr float minDb = -60.0f; // This position is silent.
+    static constexpr float minDb = -40.0f; // This position is silent.
     static constexpr float startDb = -20.0f;
 
     void prepare (double sampleRate) noexcept;

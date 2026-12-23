@@ -13,8 +13,10 @@ public:
     static constexpr int maxVoices = 8;
     struct Event { int note; bool on; };
 
-    /** Call it once for each audio block. The result is valid until the next call. */
-    std::span<const Event> update (std::span<const int> notes, int overlapSamples, int numSamples) noexcept;
+    /** Call it once for each audio block. The result is valid until the next call. An old note ends at
+        once if it is a step away from a new note, or a minor second away from a note around it. */
+    std::span<const Event> update (std::span<const int> notes, int overlapSamples, int numSamples,
+                                   std::span<const int> around = {}) noexcept;
 
     /** Adds the keys that a person plays. A shared note sounds until both let go. */
     std::span<const Event> setKeys (const std::array<bool, 128>& down) noexcept;

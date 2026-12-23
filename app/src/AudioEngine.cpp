@@ -139,13 +139,21 @@ void AudioEngine::setKey (int trackIndex, int note, bool down)
     t.keys[(size_t) note] = down;
 }
 
-bool AudioEngine::playSurgePreset (Track& t, const File& file, float gainDb)
+static constexpr float soundLevelDb = -20.0f; // Every measured sound gets this level.
+
+bool AudioEngine::playSurgePreset (Track& t, const File& file, std::optional<float> gainDb)
 {
     if (wantSound && source != Source::plugins)
         fadeOutAndWait();
-    if (! t.whileSilent (running, [&] { return t.rack.loadSurgePreset (file); }))
+    auto loudness = -100.0f;
+    if (! t.whileSilent (running, [&]
+        {
+            const auto loaded = t.rack.loadSurgePreset (file, gainDb ? nullptr : &loudness);
+            if (loaded)
+                t.soundGain = Decibels::decibelsToGain (gainDb.value_or (jlimit (-24.0f, 6.0f, soundLevelDb - loudness)));
+            return loaded;
+        }))
         return false;
-    t.soundGain = Decibels::decibelsToGain (gainDb);
     if (t.notes == Track::Notes::one) // That mode is for a plugin with its own sequencer.
         t.notes = Track::Notes::chord;
     start (Source::plugins);
@@ -305,14 +313,14 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     drone.prepare (rate);
     const auto blockSize = device->getCurrentBufferSizeSamples();
     chords.prepare (rate);
-    melody.prepare (rate);
     for (auto* bus : { &dry, &send })
         for (auto& channel : *bus)
             channel.assign ((size_t) blockSize, 0.0f);
     reverb.prepare (rate);
     tailIsEmpty = true;
-    for (auto& t : tracks)
-        t.prepare (rate, blockSize);
+    for (size_t i = 0; i < tracks.size(); ++i)
+        tracks[i].prepare (rate, blockSize, (int) i);
+    safety.setBoostDb (volumeDb.load());
     safety.prepare (rate);
     master.setVolumeDb (volumeDb.load());
     master.prepare (rate);
@@ -348,7 +356,16 @@ void AudioEngine::playTracks (bool playing, int numSamples) noexcept
         if (chordWanted.exchange (false))
             chords.nextChord();
         chords.process (numSamples);
-        melody.process (chords.scale(), speed.load(), numSamples);
+        for (auto& t : tracks)
+        {
+            std::array<int, numTracks * moodfield::LoopMelody::numLoops> others {};
+            others.fill (-1);
+            auto end = others.begin();
+            for (const auto& other : tracks)
+                if (&other != &t)
+                    end = std::copy (other.melodyNotes().begin(), other.melodyNotes().end(), end);
+            t.playMelody (chords.notes(), others, speed.load(), numSamples);
+        }
     }
 
     for (auto* bus : { &dry, &send })
@@ -356,7 +373,7 @@ void AudioEngine::playTracks (bool playing, int numSamples) noexcept
             FloatVectorOperations::clear (channel.data(), numSamples);
 
     const auto anySolo = std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.solo.load(); });
-    const Track::Block block { chords, melody, playing, ! onlyKeys, clearing, clearing && ! panicSent, anySolo, rate, speed.load(), numSamples };
+    const Track::Block block { chords, playing, ! onlyKeys, clearing, clearing && ! panicSent, anySolo, rate, speed.load(), numSamples };
     for (auto& t : tracks)
         t.process (block, { dry[0].data(), dry[1].data() }, { send[0].data(), send[1].data() });
     panicSent = clearing;
@@ -429,6 +446,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
             outputs[c][i] = c == 0 ? left * gain : c == 1 ? right * gain : 0.0f;
     }
 
+    safety.setBoostDb (volumeDb.load());
     safety.process (outputs, numOutputs, numSamples);
 
     const auto clearing = panicking.load();
@@ -443,7 +461,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
         {
             drone.reset();
             chords.reset();
-            melody.reset();
+            for (auto& t : tracks)
+                t.resetMelody();
             panicking = false;
         }
     }

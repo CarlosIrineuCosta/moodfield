@@ -19,8 +19,10 @@ public:
     juce::PluginDescription description (Slot) const;
     void remove (Slot);
 
-    /** Gives a Surge XT preset file to the loaded Surge XT. The caller must fade out first. */
-    bool loadSurgePreset (const juce::File&);
+    /** Gives a Surge XT preset file to the loaded Surge XT. The caller must fade out first.
+        If wanted, it also measures how loud the preset plays a chord. */
+    bool loadSurgePreset (const juce::File&, float* loudnessDb = nullptr);
+
     void openWindow (Slot, juce::Point<int> position);
     bool has (Slot slot) const { return slots[slot].plugin != nullptr; }
     bool hasPlayer() const noexcept { return slots[instrument].live.load() != nullptr; } // For the audio thread.
@@ -47,6 +49,7 @@ private:
     };
 
     bool detach (Slot);
+    float measure (juce::AudioPluginInstance&);
     void attach (Slot);
 
     juce::AudioPluginFormatManager formats;

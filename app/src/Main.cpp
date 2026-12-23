@@ -3,6 +3,7 @@
 #include "AppFolders.h"
 #include "AudioEngine.h"
 #include "MainView.h"
+#include "ControlSurface.h"
 #include "MidiMonitor.h"
 #include "PluginLibrary.h"
 
@@ -64,7 +65,8 @@ public:
 
         library = std::make_unique<PluginLibrary> (folders);
         session = std::make_unique<SessionStore> (*engine, *library, folders);
-        window = std::make_unique<Window> (*engine, *midi, *library, *session, folders);
+        controls = std::make_unique<ControlSurface> (*engine, *midi, folders, arguments.contains ("--test-mode"));
+        window = std::make_unique<Window> (*engine, *midi, *library, *session, *controls, folders);
         session->openLast();
 
         if (arguments.contains ("--inject-midi"))
@@ -77,6 +79,7 @@ public:
     void shutdown() override
     {
         window.reset();
+        controls.reset();
         if (session != nullptr)
             session->saveLast();
         session.reset();
@@ -90,12 +93,12 @@ public:
 private:
     struct Window final : juce::DocumentWindow
     {
-        Window (AudioEngine& engine, MidiMonitor& midi, PluginLibrary& library, SessionStore& session, const AppFolders& folders)
+        Window (AudioEngine& engine, MidiMonitor& midi, PluginLibrary& library, SessionStore& session, ControlSurface& controls, const AppFolders& folders)
             : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons),
               positionFile (folders.windowFile())
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainView (engine, midi, library, session, folders), false);
+            setContentOwned (new MainView (engine, midi, library, session, controls, folders), false);
             setResizable (true, false);
             setResizeLimits (560, 520, 8000, 8000);
             if (! restoreWindowStateFromString (positionFile.loadFileAsString()))
@@ -117,6 +120,7 @@ private:
     std::unique_ptr<MidiMonitor> midi;
     std::unique_ptr<PluginLibrary> library;
     std::unique_ptr<SessionStore> session;
+    std::unique_ptr<ControlSurface> controls;
     std::unique_ptr<Window> window;
 };
 

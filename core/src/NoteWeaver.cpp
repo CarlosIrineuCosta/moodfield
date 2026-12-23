@@ -1,6 +1,7 @@
 #include <moodfield/NoteWeaver.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace moodfield
@@ -17,7 +18,8 @@ void NoteWeaver::end (int note) noexcept
         events[numEvents++] = { note, false };
 }
 
-std::span<const NoteWeaver::Event> NoteWeaver::update (std::span<const int> notes, int overlapSamples, int numSamples) noexcept
+std::span<const NoteWeaver::Event> NoteWeaver::update (std::span<const int> notes, int overlapSamples, int numSamples,
+                                                      std::span<const int> around) noexcept
 {
     numEvents = 0;
     for (std::size_t i = 0; i < std::min (notes.size(), voices.size()); ++i)
@@ -35,6 +37,20 @@ std::span<const NoteWeaver::Event> NoteWeaver::update (std::span<const int> note
             voice.old = voice.note;
             voice.note = notes[i];
             voice.samplesLeft = overlapSamples;
+        }
+    }
+
+    for (auto& voice : voices)
+    {
+        const auto isWrong = [&voice] (int other)
+        {
+            const auto distance = std::abs (voice.old - other);
+            return other >= 0 && voice.old != other && (distance < 3 || distance % 12 == 1 || distance % 12 == 11);
+        };
+        if (voice.old >= 0 && (voice.samplesLeft <= 0 || std::any_of (notes.begin(), notes.end(), isWrong) || std::any_of (around.begin(), around.end(), isWrong)))
+        {
+            end (voice.old);
+            voice.old = -1;
         }
     }
     return { events.data(), numEvents };

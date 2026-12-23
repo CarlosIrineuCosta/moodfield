@@ -1,7 +1,5 @@
 #include "MainView.h"
 
-#include "Sounds.h"
-
 #include <UiData.h>
 
 using namespace juce;
@@ -33,11 +31,12 @@ static std::optional<WebBrowserComponent::Resource> findResource (const String& 
     return {};
 }
 
-MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionStore& s, const AppFolders& f)
+MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionStore& s, ControlSurface& c, const AppFolders& f)
     : engine (e),
       midi (m),
       library (l),
       session (s),
+      controls (c),
       folders (f),
       browser (WebBrowserComponent::Options()
                    .withBackend (WebBrowserComponent::Options::Backend::webview2)
@@ -55,6 +54,7 @@ MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionSto
         sendRack (loading);
     };
     openSavedDevice();
+    readBanks();
     browser.goToURL (WebBrowserComponent::getResourceProviderRoot());
     startTimerHz (10);
 }
@@ -120,7 +120,10 @@ void MainView::handleCommand (const var& command)
     {
         engine.removePlugin (track, slot);
         if (slot == PluginRack::instrument)
+        {
             track.sound.clear();
+            track.soundId.clear();
+        }
         sendRack();
     }
     else if (name == "openPlugin")
@@ -143,6 +146,16 @@ void MainView::handleCommand (const var& command)
         engine.nextChord();
     else if (name == "sound")
         playSound (trackIndex, command["sound"].toString());
+    else if (name == "learn")
+        controls.learn ((int) command["control"], (bool) command["all"]);
+    else if (name == "skipLearn")
+        controls.skip();
+    else if (name == "stopLearn")
+        controls.stopLearning();
+    else if (name == "forgetControl")
+        controls.forget ((int) command["control"]);
+    else if (name == "testMidi" && (bool) engine.describe()["testMode"])
+        midi.inject (ControlSurface::testPort, MidiMessage::controllerEvent (2, jlimit (0, 127, (int) command["number"]), jlimit (0, 127, (int) command["value"])));
     else if (name == "speed")
         engine.setSpeed ((float) (double) command["value"]);
     else if (name == "panic")
@@ -195,13 +208,18 @@ File MainView::surgeData() const
     return {};
 }
 
-void MainView::playSound (int trackIndex, const String& name)
+void MainView::readBanks()
 {
-    const auto found = std::find_if (sounds.begin(), sounds.end(), [&] (const Sound& s) { return name == s.name; });
-    if (found == sounds.end())
+    banks.read (surgeData());
+}
+
+void MainView::playSound (int trackIndex, const String& id)
+{
+    const auto* found = banks.find (id);
+    if (found == nullptr)
         return;
 
-    sendRack (name);
+    sendRack (found->name);
     Timer::callAfterDelay (50, [safe = SafePointer (this), trackIndex, wanted = *found]
     {
         if (safe == nullptr)
@@ -212,11 +230,12 @@ void MainView::playSound (int trackIndex, const String& name)
             for (const auto& type : safe->library.plugins())
                 if (isSurge (type))
                     problem = safe->engine.loadPlugin (track, PluginRack::instrument, type);
-        if (problem.isEmpty() && ! safe->engine.playSurgePreset (track, safe->surgeData().getChildFile (wanted.file), wanted.gainDb))
+        if (problem.isEmpty() && ! safe->engine.playSurgePreset (track, safe->banks.folder().getChildFile (wanted.file), wanted.gainDb))
             problem = "The preset did not load";
-        safe->rackError = problem.isEmpty() ? String() : String (wanted.name) + ": " + problem;
-        track.sound = problem.isEmpty() ? String (wanted.name) : String();
-        Logger::writeToLog ("Sound " + String (wanted.name) + ": " + (problem.isEmpty() ? "ok" : problem));
+        safe->rackError = problem.isEmpty() ? String() : wanted.name + ": " + problem;
+        track.sound = problem.isEmpty() ? wanted.name : String();
+        track.soundId = problem.isEmpty() ? wanted.id : String();
+        Logger::writeToLog ("Sound " + wanted.name + ": " + (problem.isEmpty() ? "ok, gain " + String (Decibels::gainToDecibels (track.soundGain.load()), 1) + " dB" : problem));
         safe->sendRack();
     });
 }
@@ -242,7 +261,10 @@ void MainView::loadPlugin (int trackIndex, const String& id)
                                      : safe->engine.loadPlugin (track, slot, type);
             safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
             if (type.isInstrument && problem.isEmpty())
+            {
                 track.sound.clear();
+                track.soundId.clear();
+            }
             safe->sendRack();
         });
         return;
@@ -263,6 +285,7 @@ void MainView::sendRackNow()
         auto& track = engine.track (i);
         auto* item = new DynamicObject();
         item->setProperty ("sound", track.sound);
+        item->setProperty ("soundId", track.soundId);
         Array<var> slots, missing;
         for (int slot = 0; slot < PluginRack::numSlots; ++slot)
         {
@@ -282,12 +305,6 @@ void MainView::sendRackNow()
     for (const auto& name : session.names())
         names.add (name);
     state->setProperty ("sessions", names);
-    Array<var> available;
-    if (const auto data = surgeData(); data.isDirectory())
-        for (const auto& item : sounds)
-            if (data.getChildFile (item.file).existsAsFile())
-                available.add (item.name);
-    state->setProperty ("sounds", available);
     state->setProperty ("error", rackError);
     browser.emitEventIfBrowserIsVisible ("rack", var (state));
 }
@@ -298,6 +315,8 @@ void MainView::sendState()
     auto state = engine.describe();
     state.getDynamicObject()->setProperty ("error", error);
     browser.emitEventIfBrowserIsVisible ("state", state);
+    browser.emitEventIfBrowserIsVisible ("banks", banks.describe());
+    browser.emitEventIfBrowserIsVisible ("controls", controls.takeChanges (true));
     browser.emitEventIfBrowserIsVisible ("midi", midi.takeChanges (true));
     browser.emitEventIfBrowserIsVisible ("plugins", library.takeChanges (true));
 }
@@ -312,10 +331,15 @@ void MainView::timerCallback()
     browser.emitEventIfBrowserIsVisible ("meters", meters);
     if (const auto changes = midi.takeChanges(); ! changes.isVoid())
         browser.emitEventIfBrowserIsVisible ("midi", changes);
+    if (const auto changes = controls.takeChanges(); ! changes.isVoid())
+        browser.emitEventIfBrowserIsVisible ("controls", changes);
     if (const auto changes = library.takeChanges(); ! changes.isVoid())
     {
         browser.emitEventIfBrowserIsVisible ("plugins", changes);
-        if (changes.hasProperty ("plugins"))
-            sendRackNow(); // A scan can find the synth for the sounds.
+        if (changes.hasProperty ("plugins") && surgeData() != banks.folder())
+        {
+            readBanks(); // A scan can find the synth for the sounds.
+            browser.emitEventIfBrowserIsVisible ("banks", banks.describe());
+        }
     }
 }

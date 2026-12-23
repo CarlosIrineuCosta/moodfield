@@ -15,7 +15,7 @@ export interface AudioState {
   error: string;
 }
 
-export type Notes = 'chord' | 'bass' | 'melody' | 'one' | 'keys';
+export type Notes = 'chord' | 'bass' | 'melody' | 'single' | 'one' | 'keys';
 
 export interface TrackMeters {
   notes: Notes;
@@ -64,12 +64,18 @@ export interface PluginState {
 
 export interface RackState {
   // Three slots: the instrument and two effects. A missing plugin is saved, but it did not load.
-  tracks: { sound: string; slots: string[]; missing: string[] }[];
+  tracks: { sound: string; soundId: string; slots: string[]; missing: string[] }[];
   loading: string;
   error: string;
-  sounds: string[];
   session: string;
   sessions: string[];
+}
+
+export interface Bank { name: string; sounds: { id: string; name: string; maker: string }[] }
+
+export interface ControlState {
+  controls: { group: string; label: string; knob: boolean; control: string }[];
+  learning: number; // The control that waits for a touch, or -1.
 }
 
 export type Command =
@@ -88,6 +94,9 @@ export type Command =
   | { name: 'key'; track: number; note: number; down: boolean }
   | { name: 'nextChord' }
   | { name: 'sound'; track: number; sound: string }
+  | { name: 'learn'; control: number; all: boolean }
+  | { name: 'skipLearn' | 'stopLearn' }
+  | { name: 'forgetControl'; control: number }
   | { name: 'speed'; value: number }
   | { name: 'volume'; db: number }
   | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };
@@ -102,7 +111,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

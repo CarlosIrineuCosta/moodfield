@@ -91,8 +91,13 @@ The owner approved this order on 23 December 2026, after the first plugin sessio
 4. **Four tracks.** Each track has an instrument, two or more effects, level, pan, mute and solo. The BCR2000 gets one column for each track.
 5. **Play it.** Pads on a MASCHINE MK1 play chords that fit the mood, with hold. Learn links any plugin parameter to any knob.
 6. **Sequencer mode.** One note with a tempo, for instruments with their own sequencer.
+7. **Movement on any parameter.** The player links a slow LFO or random motion to a parameter of a plugin. It uses the same Learn as step 5.
+8. **Vector square.** Each corner of a square holds a sound, or a version of a sound. A point moves between them by hand or in a slow random walk.
+9. **Record a performance.** The app records the audio to a file. It also records the moves of knobs, notes and moods, so that the player can play them again and correct them.
 
-State on 23 December 2026: steps 1, 3 and 4 work in the app. Step 2 has Movement, Brightness, Space and Level on the screen. Low octave and the BCR2000 are still open. The owner has not judged the sound of the four tracks yet.
+The owner asked for steps 7 to 9 on 23 December 2026. Their order is still open.
+
+State on 23 December 2026: steps 1, 3 and 4 work in the app. Step 2 has Movement, Brightness, Space and Level on the screen and on a controller. The link to the BCR2000 passed a test with simulated messages, but not yet a test on the real unit. Low octave is still open. The owner likes the sound of the four tracks.
 
 The mood engine of M3 follows step 6. The app keeps its own small mixer. It borrows ideas, but no code, from DAW projects.
 
@@ -125,12 +130,14 @@ In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 
 - [ ] Build one control bus in `core/`. A message has a control name, a value from 0 to 1, a ramp time and a source (`midi`, `screen` or `ai`).
 - [ ] If `MOODFIELD_BCR_NOTES_DIR` is set, read the BCR2000 protocol notes there. Treat their hardware behaviour as untested.
 - [ ] Open the MIDI input and output of the BCR2000. Reconnect after the unit is unplugged and plugged in.
-- [ ] Assign controls by MIDI learn. Do not assume factory CC numbers.
+- [x] Assign controls by MIDI learn. Do not assume factory CC numbers.
 - [ ] Send each parameter's value back to its controller number, so that the LED ring shows it.
 - [ ] Do not send feedback to an encoder within 250 ms of its last movement.
 - [ ] Send all values after connection, session load and scene change.
 - [ ] Do not write presets or SysEx to the BCR2000.
 - [ ] Save the control map in the session and as a separate JSON file.
+
+The four tracks came before the mood engine, so the first map has 35 roles: Level, Pan, Brightness, Movement, Space, Mute and Solo for each track, then Master volume, Speed, Mood, Mute everything, Start and stop, Next chord and Panic. The app stores this map in its own file. The table below is the plan for the mood engine.
 
 Default roles, assigned by MIDI learn:
 

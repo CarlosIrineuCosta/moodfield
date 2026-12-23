@@ -77,7 +77,48 @@ void PluginRack::remove (Slot slot)
         item.plugin.release(); // The audio thread is stuck in the plugin. A leak is safer than a crash.
 }
 
-bool PluginRack::loadSurgePreset (const File& file)
+/** Plays a chord into memory and returns the level of its loudest quarter of a second. */
+float PluginRack::measure (AudioPluginInstance& synth)
+{
+    synth.setRateAndBufferSizeDetails (rate, block);
+    synth.prepareToPlay (rate, block);
+    AudioBuffer<float> buffer (jmax (2, synth.getTotalNumInputChannels(), synth.getTotalNumOutputChannels()), block);
+    MidiBuffer midi;
+    for (int i = 0; i < roundToInt (0.1 * rate / block); ++i) // Surge drops notes while it changes the preset.
+    {
+        buffer.clear();
+        synth.processBlock (buffer, midi);
+        midi.clear();
+    }
+    for (int note : { 50, 57, 64 })
+        midi.addEvent (MidiMessage::noteOn (1, note, (uint8) 84), 0);
+
+    const auto blocksInWindow = jmax (1, roundToInt (0.25 * rate / block));
+    double loudest = 0.0;
+    for (int window = 0; window < 12; ++window) // Three seconds.
+    {
+        double sum = 0.0;
+        for (int i = 0; i < blocksInWindow; ++i)
+        {
+            buffer.clear();
+            synth.processBlock (buffer, midi);
+            midi.clear();
+            for (int c = 0; c < 2; ++c)
+                sum += square ((double) buffer.getRMSLevel (c, 0, block)) / (2.0 * blocksInWindow);
+        }
+        if (std::isfinite (sum))
+            loudest = jmax (loudest, sum);
+    }
+    for (int note : { 50, 57, 64 })
+        midi.addEvent (MidiMessage::noteOff (1, note), 0);
+    midi.addEvent (MidiMessage::allSoundOff (1), 0);
+    buffer.clear();
+    synth.processBlock (buffer, midi);
+    synth.releaseResources();
+    return (float) Decibels::gainToDecibels (std::sqrt (loudest), -100.0);
+}
+
+bool PluginRack::loadSurgePreset (const File& file, float* loudnessDb)
 {
     // Surge keeps the same data in an .fxp file, after a header of 60 bytes, and in its plugin state.
     MemoryBlock data, state;
@@ -101,6 +142,11 @@ bool PluginRack::loadSurgePreset (const File& file)
     if (! detach (instrument))
         return false;
     synth.setStateInformation (state.getData(), (int) state.getSize());
+    if (loudnessDb != nullptr)
+    {
+        *loudnessDb = measure (synth);
+        synth.setStateInformation (state.getData(), (int) state.getSize()); // Forgets the measured notes.
+    }
     attach (instrument);
     return true;
 }

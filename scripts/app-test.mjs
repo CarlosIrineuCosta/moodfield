@@ -1,7 +1,7 @@
 // Drives the real app through its screen in test mode. No sound reaches the output.
 // The app runs on a hidden desktop, so it shows no window and never takes the keyboard.
-// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|plugins]
-// Without a part it runs both. They run together, except on an ASIO device, which only one app can use.
+// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|play|sounds|tracks]
+// Without a part it runs all of them. They run together, except on an ASIO device, which only one app can use.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +19,10 @@ if (!part) {
     console.log(`== ${name} ==\n${text.trim()}`);
     return code;
   };
-  const codes = /asio/i.test(device) ? [await start('basics'), await start('plugins')] : await Promise.all(['basics', 'plugins'].map(start));
+  const parts = ['basics', 'play', 'sounds', 'tracks'];
+  const codes = [];
+  if (/asio/i.test(device)) for (const name of parts) codes.push(await start(name));
+  else codes.push(...await Promise.all(parts.map(start)));
   process.exit(codes.some((code) => code !== 0) ? 1 : 0);
 }
 const basics = part === 'basics';
@@ -38,7 +41,7 @@ for (const name of ['moodfield-test-crash', 'moodfield-test-hang', 'not-a-plugin
 const installed = join(process.env.CommonProgramFiles, 'VST3');
 const real = ['Surge XT', 'Surge XT Effects'].map((name) => join(installed, 'Surge Synth Team', `${name}.vst3`)).filter((file) => existsSync(file));
 
-const port = basics ? 9333 : 9334;
+const port = 9333 + ['basics', 'play', 'sounds', 'tracks'].indexOf(part);
 const launch = () => spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi', '--hidden-desktop'], {
   cwd: data,
   env: {
@@ -138,9 +141,46 @@ try {
   await sleep(500);
   level = await peak();
   check(Math.abs(level + 36) < 0.5, `the tone is -36 dBFS at full volume (${level})`);
-  await setVolume(-60);
+  await setVolume(-40);
   await sleep(500);
   check((await peak()) === -Infinity, 'the lowest volume is silent');
+  await setVolume(10);
+  await sleep(500);
+  level = await peak();
+  check(Math.abs(level + 26) < 0.5, `+10 dB makes the tone 10 dB louder (${level})`);
+  await setVolume(-10);
+
+  // The controller. The test port takes the place of the BCR2000, and no real device gets a message.
+  await run(`window.__controls = null; window.__JUCE__.backend.addEventListener('controls', (s) => { window.__controls = s; })`);
+  const cc = (number, value) => run(`window.__JUCE__.backend.emitEvent('command', { name: 'testMidi', number: ${number}, value: ${value} })`);
+  const learnText = `document.querySelector('#learn-status').textContent`;
+  await run(`document.querySelector('#learn-all').click()`);
+  check(await until(`${learnText} === 'Turn the knob for Level: Track 1'`), 'the set-up asks for the first knob');
+  for (let i = 0; i < 8; ++i) { await cc(1 + i, 64); await cc(1 + i, 65); await sleep(60); }
+  check(await until(`${learnText} === 'Press the button for Mute: Track 1'`), 'eight knobs are linked');
+  for (let i = 0; i < 12; ++i) { await cc(65 + i, 127); if (i >= 8) await cc(65 + i, 0); await sleep(60); }
+  check(await until(`${learnText} === 'Turn the knob for Brightness: Track 1'`), 'twelve buttons are linked');
+  for (let i = 0; i < 15; ++i) { await cc(81 + i, 64); await sleep(60); }
+  check(await until(`${learnText} === '35 of 35 controls are linked'`), 'all controls are linked');
+  await sleep(700);
+  await cc(1, 127);
+  await cc(81, 0);
+  check(await until(`document.querySelectorAll('.strip')[0].querySelector('output').textContent === '6 dB' && document.querySelector('#brightness').value === '0'`), 'the knobs move Level and Brightness');
+  await cc(65, 0);
+  check(await until(`document.querySelectorAll('.track-mute')[0].getAttribute('aria-pressed') === 'true'`), 'a button mutes track 1');
+  await cc(65, 127);
+  check(await until(`document.querySelectorAll('.track-mute')[0].getAttribute('aria-pressed') === 'false'`), 'the same button opens track 1');
+  await cc(85, 127);
+  check(await until(`document.querySelector('#volume').value === '10'`), 'a knob moves the master volume');
+  await cc(85, 76);
+  await cc(87, 95);
+  check(await until(`document.querySelectorAll('.mood')[3].getAttribute('aria-pressed') === 'true'`), 'a knob chooses the mood');
+  await sleep(600);
+  await run(`document.querySelectorAll('.track-solo')[1].click()`);
+  check(await until(`window.__controls?.sent.includes('CC 70 = 127, channel 2')`), 'a change on the screen goes back to the controller');
+  await run(`document.querySelectorAll('.track-solo')[1].click()`);
+  check(await until(`document.querySelectorAll('.track-solo')[1].getAttribute('aria-pressed') === 'false'`), 'Solo goes off again');
+  check(JSON.parse(readFileSync(join(data, 'controls.json'), 'utf8')).length === 35, 'the links are saved');
   await setVolume(-10);
 
   await call('Page.reload');
@@ -228,6 +268,7 @@ try {
     const plugins = `document.querySelector('#plugins')`;
     const load = (name) => run(`document.querySelector('[aria-label="Load ${name}"]').click()`);
     check(await run(`${plugins}.disabled`), 'the plugins cannot start before an instrument is loaded');
+    check(await until(`!!document.querySelector('.sound')`), 'the sounds appear after the scan');
     await run(`document.querySelector('.sound').click()`);
     check(await until(`document.querySelector('#slot-0').textContent === 'Surge XT'`, 30000), 'a sound loads its synth');
     check(await until(`${plugins}.textContent.startsWith('Stop')`), 'the sound plays at once');
@@ -241,9 +282,17 @@ try {
     level = -Infinity;
     for (let i = 0; i < 200 && level <= -60; ++i) { await sleep(100); level = Math.max(level, await peak()); }
     check(level > -60, `the plugins make sound (${level} dBFS)`);
+    const setSearch = (selector, value) => run(`(() => { const s = document.querySelector('${selector}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, '${value}'); s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const choose = (selector, value) => run(`(() => {
+      const select = document.querySelector('${selector}');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(value)});
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const notesOf = (track) => `document.querySelectorAll('.strip')[${track}].querySelector('.sounding').textContent`;
     const shown = `document.querySelector('#sounding').textContent`;
     const names12 = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
     const chordNotes = async () => ((await run(shown)).split(' plays ')[1] ?? '').split(/\s+/).filter(Boolean);
+    if (part === 'play') {
     const moodButton = (i) => `document.querySelectorAll('.mood')[${i}]`;
     for (let mood = 0; mood < 5; ++mood) {
       const name = await run(`${moodButton(mood)}.textContent`);
@@ -264,6 +313,8 @@ try {
     for (let i = 0; i < 10; ++i) { level = Math.max(level, await peak()); await sleep(100); }
     console.log(`       plugins: peak ${level} dBFS, load ${await run(`document.querySelectorAll('dd')[2].textContent`)}, dropouts ${await run(`document.querySelector('#dropouts').textContent`)}`);
     if (shot) writeFileSync(shot.replace('.png', '-plugins.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    }
+    if (part === 'sounds') {
     const names = await run(`[...document.querySelectorAll('.sound')].map((b) => b.textContent)`);
     for (const [i, name] of names.entries()) {
       await run(`document.querySelectorAll('.sound')[${i}].click()`);
@@ -273,11 +324,37 @@ try {
       for (let n = 0; n < 5; ++n) { level = Math.max(level, await peak()); await sleep(100); }
       check(level > -45 && level < -8, `${name} sounds at a safe level (${level} dBFS)`);
     }
+    const banks = await run(`[...document.querySelectorAll('.bank')].map((b) => b.textContent)`);
+    check(banks.length > 10, `the sounds are in banks (${banks.join(', ')})`);
+    const pressed = `document.querySelector('.sound[aria-pressed="true"]')?.textContent`;
+    for (const bank of ['Pads', 'Bells', 'Keys and organs', 'Basses', 'Drums and percussion', 'Leads']) {
+      await run(`[...document.querySelectorAll('.bank')].find((b) => b.textContent.startsWith('${bank}')).click()`);
+      await sleep(200);
+      for (let n = 0; n < 2; ++n) {
+        const old = await run(pressed);
+        const begin = Date.now();
+        await run(`document.querySelector('#next-sound').click()`);
+        const changed = await until(`!document.querySelector('#loading') && !!${pressed} && ${pressed} !== ${JSON.stringify(old ?? '')}`, 10000);
+        const took = Date.now() - begin;
+        await sleep(1200);
+        level = -Infinity;
+        for (let k = 0; k < 12; ++k) { level = Math.max(level, await peak()); await sleep(100); }
+        check(changed && level < -4, `Next in ${bank}: ${await run(pressed)} (${level} dBFS, ${took} ms)`);
+      }
+    }
+    await setSearch('#sound-search', 'cryst');
+    check(await until(`[...document.querySelectorAll('.sound')].some((b) => b.textContent === 'Crystals')`), 'part of a name finds a sound');
+    await run(`document.querySelector('.bank').click()`);
+    await sleep(200);
+    await run(`document.querySelector('.sound').click()`);
+    await until(`!document.querySelector('#loading') && ${pressed} === 'Fade To Black'`, 10000);
     for (const name of ['movement', 'brightness']) {
       await run(`(() => { const s = document.querySelector('#${name}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, 0.9); s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       check(await until(`document.querySelector('#${name}').parentElement.querySelector('output').textContent === '90 %'`), `the ${name} control works`);
     }
     check((await run(`document.querySelector('#dropouts').textContent`)) === '0', `no dropout while the sounds change (${await run(`document.querySelector('#dropouts').textContent`)})`);
+    }
+    if (part === 'play') {
     const key = (type) => run(`(() => { const k = document.querySelector('[data-note="62"]'); k.setPointerCapture = () => {}; k.dispatchEvent(new PointerEvent('${type}', { bubbles: true, pointerId: 1 })); })()`);
     await run(`${plugins}.click()`);
     await sleep(500);
@@ -314,12 +391,13 @@ try {
     check(await until(`${shown}.endsWith('plays C4')`), 'Page Up moves the keys up one octave');
     await run(`window.dispatchEvent(new Event('blur'))`);
     check(await until(`${shown}.includes('silent')`), 'leaving the window ends the notes');
-    const choose = (selector, value) => run(`(() => {
-      const select = document.querySelector('${selector}');
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(value)});
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    const notesOf = (track) => `document.querySelectorAll('.strip')[${track}].querySelector('.sounding').textContent`;
+    await choose('.strip select', 'single');
+    await run(`${plugins}.click()`);
+    let most = 0;
+    for (let i = 0; i < 60; ++i) { most = Math.max(most, (await chordNotes()).length); await sleep(100); }
+    check(most === 1, `single notes come one at a time (${most})`);
+    await run(`${plugins}.click()`);
+    await sleep(800);
     await choose('.strip select', 'one');
     await run(`${plugins}.click()`);
     check(await until(`${shown}.endsWith('plays D2')`), 'the one-note mode works');
@@ -340,10 +418,11 @@ try {
     await peak();
     check((await peak()) === -Infinity, 'the plugins stop');
 
+    }
+    if (part === 'tracks') {
     // Three tracks play together. The sound must not stop while a synth loads.
     const pick = (track) => run(`document.querySelectorAll('.strip .pick')[${track}].click()`);
     const loaded = `!document.querySelector('#loading') && document.querySelector('#slot-0').textContent === 'Surge XT'`;
-    await run(`${plugins}.click()`);
     for (const [track, sound] of [[1, 'Basic Pad'], [2, 'Crystals']]) {
       await pick(track);
       await sleep(200);
@@ -385,6 +464,9 @@ try {
     await choose('#plugin-kind', '');
     await choose('#plugin-maker', 'Surge Synth Team');
     check(await until(`${listed} === 2`), 'the maker filter shows both plugins');
+    await setSearch('#plugin-search', 'eff');
+    check(await until(`${listed} === 1`), 'part of a word finds a plugin');
+    await setSearch('#plugin-search', '');
 
     // Save, change everything, open, and save again. Both files must be equal.
     const setPan = (track, value) => run(`(() => {
@@ -443,6 +525,7 @@ try {
     await restart();
     check(await until(`document.querySelector('.error')?.textContent.includes('Recovered')`, 15000), 'after a crash during loading, the session waits under a new name');
     check((await run(names3)) === 'Empty|Empty|Empty|Empty', 'the app does not load that plugin again by itself');
+    }
   }
   socket.close();
 } catch (error) {

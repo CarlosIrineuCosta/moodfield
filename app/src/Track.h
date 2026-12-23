@@ -13,7 +13,7 @@ class Track
 {
 public:
     /** What the app plays on this track. The player's own keys always sound too. */
-    enum class Notes { chord, bass, melody, one, keys, numNotes };
+    enum class Notes { chord, bass, melody, single, one, keys, numNotes };
     static const char* nameOf (Notes);
     static Notes notesFrom (const juce::String& name);
 
@@ -21,7 +21,6 @@ public:
     struct Block
     {
         const moodfield::ChordWalk& chords;
-        const moodfield::LoopMelody& melody;
         bool playing, automatic, clearing, clearingStarts, anySolo;
         double rate;
         float speed;
@@ -29,7 +28,7 @@ public:
     };
 
     PluginRack rack;
-    juce::String sound; // The name of the chosen sound, for the screen.
+    juce::String sound, soundId; // The chosen sound, for the screen.
     std::array<juce::var, PluginRack::numSlots> missing; // Saved plugins that did not load. The app saves them again.
 
     std::atomic<Notes> notes { Notes::keys };
@@ -57,8 +56,14 @@ public:
         return result;
     }
 
-    void prepare (double rate, int blockSize);
+    /** Each index gets another melody. */
+    void prepare (double rate, int blockSize, int index);
     void resetTone() noexcept { motion.reset(); }
+
+    /** Audio thread. The melody listens to the chord and to the melodies of the other tracks. */
+    void playMelody (std::span<const int> chord, std::span<const int> others, float speed, int numSamples) noexcept;
+    std::span<const int> melodyNotes() const noexcept { return melody.notes(); }
+    void resetMelody() noexcept { melody.reset(); }
 
     /** Audio thread. Adds the track to the dry output and to the shared reverb. */
     void process (const Block&, const std::array<float*, 2>& dry, const std::array<float*, 2>& send) noexcept;
@@ -70,6 +75,7 @@ private:
 
     // Audio thread only.
     moodfield::NoteWeaver weaver;
+    moodfield::LoopMelody melody;
     moodfield::ToneMotion motion;
     juce::MidiBuffer midi;
     std::array<std::vector<float>, 2> mix;

@@ -12,6 +12,7 @@ struct AppFolders
     juce::File data;
 
     juce::File settingsFile() const { return data.getChildFile ("settings.json"); }
+    juce::File controlsFile() const { return data.getChildFile ("controls.json"); } // The learned MIDI controls.
     juce::File windowFile() const   { return data.getChildFile ("window.txt"); }
     juce::File sessionFile() const  { return data.getChildFile ("session.json"); }
     juce::File autosaveFile() const { return data.getChildFile ("session-autosave.json"); }

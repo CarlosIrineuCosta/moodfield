@@ -12,12 +12,14 @@ juce_add_binary_data(moodfield-ui NAMESPACE UiData HEADER_NAME UiData.h SOURCES 
 target_sources(moodfield PRIVATE
     src/AppFolders.cpp
     src/AudioEngine.cpp
+    src/ControlSurface.cpp
     src/Main.cpp
     src/MainView.cpp
     src/MidiMonitor.cpp
     src/PluginLibrary.cpp
     src/PluginRack.cpp
     src/SessionStore.cpp
+    src/SoundBanks.cpp
     src/Track.cpp)
 
 target_compile_definitions(moodfield PRIVATE

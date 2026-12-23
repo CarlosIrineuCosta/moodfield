@@ -1,6 +1,7 @@
 add_library(moodfield-core STATIC
     src/AudioChoice.cpp
     src/ChordWalk.cpp
+    src/ControlMap.cpp
     src/DronePreview.cpp
     src/EnvConfig.cpp
     src/Fade.cpp

@@ -16,6 +16,10 @@ public:
     /** Adds a message as if it came from a port. The app test uses it. */
     void inject (const juce::String& portName, const juce::MidiMessage&);
 
+    /** Returns the controller messages since the last call. */
+    struct Controller { juce::String port; int channel, number, value; };
+    std::vector<Controller> takeControllers();
+
     /** Returns the ports and messages if something changed since the last call, else void. */
     juce::var takeChanges (bool evenIfUnchanged = false);
 
@@ -34,6 +38,7 @@ private:
     juce::CriticalSection lock; // The MIDI threads and the message thread use it. The audio thread does not.
     juce::OwnedArray<Port> ports;
     std::deque<Entry> recent;
+    std::vector<Controller> controllers;
     bool changed = true;
     juce::MidiDeviceListConnection connection;
 };

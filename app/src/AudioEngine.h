@@ -6,7 +6,6 @@
 #include <moodfield/ChordWalk.h>
 #include <moodfield/DronePreview.h>
 #include <moodfield/Fade.h>
-#include <moodfield/LoopMelody.h>
 #include <moodfield/MasterStage.h>
 #include <moodfield/SafetyStage.h>
 #include <moodfield/SpaceReverb.h>
@@ -34,6 +33,8 @@ public:
 
     int getMood() const noexcept { return mood; }
     float getSpeed() const noexcept { return speed; }
+    bool isMuted() const noexcept { return muted; }
+    bool tracksPlay() const noexcept { return wantSound && source == Source::plugins && ! onlyKeys; }
     void nextChord() noexcept { chordWanted = true; }
 
     static constexpr int numTracks = 4;
@@ -43,13 +44,16 @@ public:
     void setKey (int trackIndex, int note, bool down);
 
     /** Loads a Surge XT preset, matches its level and plays it. */
-    bool playSurgePreset (Track&, const juce::File&, float gainDb);
+    /** Without a gain, the app measures the preset. */
+    bool playSurgePreset (Track&, const juce::File&, std::optional<float> gainDb);
 
     /** Silences and clears everything that sounds, then leaves the audio on. */
     void panic();
 
     /** The volume starts low each time the app starts. The app does not save it. */
-    void setVolumeDb (float db) noexcept { volumeDb = db; }
+    void setVolumeDb (float db) noexcept { volumeDb = juce::jlimit (moodfield::MasterStage::minDb, maxVolumeDb, db); }
+    float getVolumeDb() const noexcept { return volumeDb; }
+    static constexpr float maxVolumeDb = 10.0f; // Above 0 dB the limiter keeps the ceiling.
     bool isPlaying() const noexcept { return wantSound.load(); }
 
     /** Finds a device by name. ASIO devices come first. Returns {type, device}. */
@@ -112,7 +116,6 @@ private:
     moodfield::TestTone tone;
     moodfield::DronePreview drone;
     moodfield::ChordWalk chords;
-    moodfield::LoopMelody melody;
     std::array<std::vector<float>, 2> dry, send;
     moodfield::SpaceReverb reverb;
     bool tailIsEmpty = true;

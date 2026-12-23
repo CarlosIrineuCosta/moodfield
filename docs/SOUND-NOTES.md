@@ -16,4 +16,16 @@ Read on 23 December 2026. It is a firmware for the M-VAVE FM-1 that plays by its
 | A tide | Over minutes, everything moves between sparse and full. | Planned |
 | Rests | A layer sometimes stays silent for a few bars. | Planned |
 
+## Open harmony
+
+The owner rejects minor seconds, and wants ninths to stay ninths. These rules follow from that:
+
+- Notes that play together are at least a third apart. A ninth never moves down to become a second.
+- The melody plays notes of the present chord. It also listens to the melodies of the other tracks.
+- After a mood change, an old note ends at once if it is a minor second away from a new one.
+
+The core tests check this in every mood and while the mood changes.
+
+## What is different
+
 Moodfield differs in one way. The player changes the music by hand, with keys, chords and knobs. The automatic part only fills in.

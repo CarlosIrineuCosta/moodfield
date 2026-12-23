@@ -31,6 +31,7 @@ var SessionStore::describe()
         auto& track = engine.track (i);
         auto* item = new DynamicObject();
         item->setProperty ("sound", track.sound);
+        item->setProperty ("soundId", track.soundId);
         item->setProperty ("soundGain", track.soundGain.load());
         item->setProperty ("notes", Track::nameOf (track.notes));
         item->setProperty ("mute", track.mute.load());
@@ -77,6 +78,7 @@ void SessionStore::apply (const var& session)
         const auto saved = session["tracks"][i];
         track.releaseKeys();
         track.sound = saved["sound"].toString();
+        track.soundId = saved.hasProperty ("soundId") ? saved["soundId"].toString() : track.sound;
         track.notes = Track::notesFrom (saved["notes"].toString());
         track.mute = (bool) saved["mute"];
         track.solo = (bool) saved["solo"];

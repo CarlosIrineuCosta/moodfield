@@ -2,7 +2,7 @@
 
 using namespace juce;
 
-static constexpr std::array noteNames { "chord", "bass", "melody", "one", "keys" };
+static constexpr std::array noteNames { "chord", "bass", "melody", "single", "one", "keys" };
 
 const char* Track::nameOf (Notes notes) { return noteNames[(size_t) notes]; }
 
@@ -25,8 +25,23 @@ bool Track::hasKeys() const noexcept
     return std::any_of (keys.begin(), keys.end(), [] (const auto& key) { return key.load(); });
 }
 
-void Track::prepare (double rate, int blockSize)
+void Track::playMelody (std::span<const int> chord, std::span<const int> others, float speed, int numSamples) noexcept
 {
+    const auto mode = notes.load();
+    if (mode == Notes::melody || mode == Notes::single)
+    {
+        melody.setSingle (mode == Notes::single);
+        melody.process (chord, others, speed, numSamples);
+    }
+    else
+    {
+        melody.reset();
+    }
+}
+
+void Track::prepare (double rate, int blockSize, int index)
+{
+    melody.prepare (rate, index);
     midi.ensureSize (8192);
     for (auto& channel : mix)
         channel.assign ((size_t) blockSize, 0.0f);
@@ -59,12 +74,13 @@ void Track::collectNotes (const Block& block) noexcept
             pitches[0] = block.chords.notes()[0];
         else if (mode == Notes::one)
             pitches[0] = 38; // D2
-        else if (mode == Notes::melody)
+        else if (mode == Notes::melody || mode == Notes::single)
         {
-            pitches = block.melody.notes();
+            pitches = melody.notes();
             overlap = 0.0;
         }
-        add (weaver.update (pitches, (int) overlap, block.numSamples));
+        add (weaver.update (pitches, (int) overlap, block.numSamples,
+                            mode == Notes::one ? std::span<const int>() : std::span<const int> (block.chords.notes())));
 
         std::array<bool, 128> down {};
         for (size_t i = 0; i < down.size(); ++i)

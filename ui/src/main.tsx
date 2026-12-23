@@ -5,7 +5,7 @@ import './style.css';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type AudioState, type Meters, type MidiState, listen, type Notes, send, type PluginState, type RackState } from './bridge';
+import { type AudioState, type Bank, type ControlState, type Meters, type MidiState, listen, type Notes, send, type PluginState, type RackState } from './bridge';
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -59,7 +59,7 @@ const percent = (value: number) => `${Math.round(value * 100)} %`;
 const panText = (value: number) => Math.abs(value) < 0.01 ? 'Centre' : `${Math.round(Math.abs(value) * 100)} ${value < 0 ? 'L' : 'R'}`;
 const noteChoices: { value: Notes; text: string }[] = [
   { value: 'chord', text: 'Chord' }, { value: 'bass', text: 'Bass' }, { value: 'melody', text: 'Melody' },
-  { value: 'one', text: 'One note' }, { value: 'keys', text: 'Only my keys' },
+  { value: 'single', text: 'Single notes' }, { value: 'one', text: 'One held note' }, { value: 'keys', text: 'Only my keys' },
 ];
 
 function TrackStrips({ meters, rack, selected, onSelect }: { meters: Meters; rack?: RackState; selected: number; onSelect: (track: number) => void }) {
@@ -83,7 +83,7 @@ function TrackStrips({ meters, rack, selected, onSelect }: { meters: Meters; rac
               onChange={(e) => send({ name: 'track', track: i, key: 'notes', value: e.target.value as Notes })}>
               {noteChoices.map((c) => <option key={c.value} value={c.value}>{c.text}</option>)}
             </select>
-            <Fader label="Level" min={-60} max={6} step={1} value={track.level} text={(v) => v <= -60 ? 'Off' : `${v} dB`} onChange={(v) => set('level', v)} />
+            <Fader label="Level" min={-60} max={6} step={1} value={track.level} text={(v) => v <= -60 ? 'Off' : `${Number(v.toFixed(1))} dB`} onChange={(v) => set('level', v)} />
             <Fader label="Pan" min={-1} max={1} step={0.05} value={track.pan} text={panText} onChange={(v) => set('pan', v)} />
             <div className="switches">
               <button className="track-mute" aria-pressed={track.mute} onClick={() => send({ name: 'track', track: i, key: 'mute', value: !track.mute })}>Mute</button>
@@ -205,18 +205,50 @@ function Piano({ meters, track, instrument }: { meters?: Meters; track: number; 
   );
 }
 
-function TrackPanel({ rack, meters, track, ready }: { rack?: RackState; meters?: Meters; track: number; ready: boolean }) {
+function SoundBrowser({ banks, track, current, ready }: { banks: Bank[]; track: number; current: string; ready: boolean }) {
+  const [bank, setBank] = useState(0);
+  const [search, setSearch] = useState('');
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  // A search looks in all banks. The first bank repeats sounds of the others.
+  const pool = words.length ? banks.slice(1).flatMap((b) => b.sounds) : banks[Math.min(bank, banks.length - 1)].sounds;
+  const matches = pool.filter((s) => words.every((word) => `${s.name} ${s.maker}`.toLowerCase().includes(word)));
+  const shown = matches.slice(0, 400);
+  const place = shown.findIndex((s) => s.id === current);
+  const play = (index: number) => send({ name: 'sound', track, sound: shown[(index + shown.length) % shown.length].id });
+  useEffect(() => { document.querySelector('.sound[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' }); }, [current]);
+  return (
+    <>
+      <div className="banks" role="group" aria-label="Banks">
+        {banks.map((b, i) => (
+          <button key={b.name} className="bank" aria-pressed={!words.length && i === bank} onClick={() => { setBank(i); setSearch(''); }}>
+            {b.name} <span>{b.sounds.length}</span>
+          </button>
+        ))}
+      </div>
+      <div className="browse">
+        <input id="sound-search" type="search" placeholder="Search all banks" aria-label="Search sounds" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <button id="previous-sound" className="plain" disabled={!ready || !shown.length} onClick={() => play(place < 0 ? -1 : place - 1)}>Previous</button>
+        <button id="next-sound" className="plain" disabled={!ready || !shown.length} onClick={() => play(place + 1)}>Next</button>
+      </div>
+      <div className="sound-grid">
+        {shown.map((s) => (
+          <button key={s.id} className="sound" title={s.maker} disabled={!ready} aria-pressed={current === s.id}
+            onClick={() => send({ name: 'sound', track, sound: s.id })}>{s.name}</button>
+        ))}
+      </div>
+      {!shown.length && <p>No sound has this name.</p>}
+      {matches.length > shown.length && <p>{matches.length - shown.length} more. Search to find them.</p>}
+    </>
+  );
+}
+
+function TrackPanel({ rack, banks, meters, track, ready }: { rack?: RackState; banks: Bank[]; meters?: Meters; track: number; ready: boolean }) {
   const mine = rack?.tracks[track];
   return (
     <section className="sounds" aria-label={`Track ${track + 1}`}>
       <h2>Track {track + 1}: sound</h2>
-      {rack?.sounds.length
-        ? <div className="sound-grid">
-            {rack.sounds.map((sound) => (
-              <button key={sound} className="sound" disabled={!ready || !!rack.loading} aria-pressed={mine?.sound === sound}
-                onClick={() => send({ name: 'sound', track, sound })}>{sound}</button>
-            ))}
-          </div>
+      {banks.length
+        ? <SoundBrowser banks={banks} track={track} current={mine?.soundId ?? ''} ready={ready && !rack?.loading} />
         : <p>Install Surge XT, then scan for plugins.</p>}
       <Piano meters={meters} track={track} instrument={mine?.sound || mine?.slots[0]} />
       {(['movement', 'brightness', 'space'] as const).map((key) => (
@@ -242,6 +274,19 @@ function TrackPanel({ rack, meters, track, ready }: { rack?: RackState; meters?:
 // Fx|Dynamics - Multiband becomes Dynamics - Multiband.
 const kindOf = (p: { kind: string; instrument: boolean }) => p.instrument ? 'Instrument' : p.kind.split('|').slice(1).join(', ') || 'Effect';
 
+// Short names hide what a plugin is. A search for the usual word must find it too.
+const alsoCalled: [RegExp, string][] = [
+  [/^(R(Bass|Channel|Compressor|DeEsser|EQ|Verb|Vox)|REQ|Renaissance)/, 'renaissance'],
+  [/^(MetaFlanger|MondoMod|Doubler|Reel ADT|Kaleidoscopes)/, 'chorus'],
+  [/^(Doubler|Reel ADT)/, 'double'],
+  [/^(REQ|Q\d|H-EQ|F6|GEQ|PuigTec|V-EQ|API-550|API-560|SSLEQ)/, 'equalizer eq'],
+  [/^(C1|C4|C6|RCompressor|CLA-\d|dbx-160|API-2500|H-Comp|V-Comp|PuigChild|SSLComp)/, 'compressor'],
+  [/^(L1|L2|L3)/, 'limiter maximizer'],
+  [/^H-/, 'hybrid'],
+  [/^(S1|Center|PS22)/, 'stereo imager width'],
+];
+const otherNames = (name: string) => alsoCalled.filter(([pattern]) => pattern.test(name)).map(([, words]) => words).join(' ');
+
 function PluginPanel({ library, track }: { library?: PluginState; track: number }) {
   const [search, setSearch] = useState('');
   const [maker, setMaker] = useState('');
@@ -252,8 +297,15 @@ function PluginPanel({ library, track }: { library?: PluginState; track: number 
   const kinds = [...new Set(plugins.filter((p) => !p.instrument).map(kindOf))].sort();
   const fits = (p: (typeof plugins)[number]) => (!maker || p.maker === maker)
     && (!kind || (kind === '*effect' ? !p.instrument : kindOf(p) === kind));
-  const matches = plugins.filter((p) => fits(p) && words.every((word) => `${p.name} ${p.maker}`.toLowerCase().includes(word)));
-  const shown = matches.slice(0, 60);
+  // Names that start with the word come first, then names that contain it, then the maker and type.
+  const rank = (p: (typeof plugins)[number]) => {
+    const name = p.name.toLowerCase(), others = otherNames(p.name);
+    return !words.length || name.startsWith(words[0]) ? 0 : others.split(' ').some((o) => o.startsWith(words[0])) ? 1 : name.includes(words[0]) ? 2 : 3;
+  };
+  const matches = plugins
+    .filter((p) => fits(p) && words.every((word) => `${p.name} ${p.maker} ${kindOf(p)} ${otherNames(p.name)}`.toLowerCase().includes(word)))
+    .map((p) => ({ p, rank: rank(p) })).sort((a, b) => a.rank - b.rank).map((x) => x.p);
+  const shown = matches.slice(0, 200);
   return (
     <section className="plugins" aria-label="Plugins">
       <h2>Plugins</h2>
@@ -269,7 +321,7 @@ function PluginPanel({ library, track }: { library?: PluginState; track: number 
       </div>
       {plugins.length > 0 && (
         <div className="filters">
-          <input id="plugin-search" type="search" placeholder="Search by name or maker" aria-label="Search plugins"
+          <input id="plugin-search" type="search" placeholder="Search by name, maker or type" aria-label="Search plugins"
             value={search} onChange={(e) => setSearch(e.target.value)} />
           <select id="plugin-maker" aria-label="Maker" value={maker} onChange={(e) => setMaker(e.target.value)}>
             <option value="">All makers</option>
@@ -305,6 +357,44 @@ function PluginPanel({ library, track }: { library?: PluginState; track: number 
   );
 }
 
+function ControllerPanel({ state }: { state?: ControlState }) {
+  if (!state) return null;
+  const { controls, learning } = state;
+  const waiting = controls[learning];
+  const groups = [...new Set(controls.map((c) => c.group))];
+  const learned = controls.filter((c) => c.control).length;
+  return (
+    <section className="controller" aria-label="Controller">
+      <h2>Controller</h2>
+      <div className="tools">
+        {waiting
+          ? <>
+              <button id="stop-learn" className="plain" onClick={() => send({ name: 'stopLearn' })}>Stop</button>
+              <button id="skip-learn" className="plain" onClick={() => send({ name: 'skipLearn' })}>Skip this one</button>
+            </>
+          : <button id="learn-all" className="plain" onClick={() => send({ name: 'learn', control: 0, all: true })}>Set up all controls</button>}
+        <p id="learn-status" role="status">
+          {waiting ? `${waiting.knob ? 'Turn the knob' : 'Press the button'} for ${waiting.group}: ${waiting.label}` : `${learned} of ${controls.length} controls are linked`}
+        </p>
+      </div>
+      <div className="control-groups">
+        {groups.map((group) => (
+          <div key={group} role="group" aria-label={group}>
+            <h3>{group}</h3>
+            {controls.map((c, i) => c.group === group && (
+              <div key={c.label} className="control">
+                <button className={i === learning ? 'link waiting' : c.control ? 'link linked' : 'link'} title={c.control || 'Not linked'}
+                  onClick={() => send({ name: 'learn', control: i, all: false })}>{c.label}</button>
+                {c.control && <button className="unlink" aria-label={`Unlink ${group} ${c.label}`} onClick={() => send({ name: 'forgetControl', control: i })}>Unlink</button>}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function MidiPanel({ midi }: { midi?: MidiState }) {
   return (
     <section className="midi" aria-label="MIDI input">
@@ -333,7 +423,7 @@ function MidiPanel({ midi }: { midi?: MidiState }) {
 function SafetyBar({ meters }: { meters?: Meters }) {
   const muted = meters?.muted ?? false;
   const [dragged, setDragged] = useState<number>();
-  const volume = dragged ?? meters?.volumeDb ?? -60;
+  const volume = dragged ?? meters?.volumeDb ?? -40;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ name: 'mute', value: true }); };
@@ -349,10 +439,10 @@ function SafetyBar({ meters }: { meters?: Meters }) {
       </button>
       <label className="slider">
         <span>Master volume</span>
-        <input id="volume" type="range" min={-60} max={0} step={1} value={volume}
+        <input id="volume" type="range" min={-40} max={10} step={0.5} value={volume}
           onChange={(e) => { const db = Number(e.target.value); setDragged(db); send({ name: 'volume', db }); }}
           onPointerUp={() => setDragged(undefined)} onBlur={() => setDragged(undefined)} />
-        <output>{volume <= -60 ? 'Silent' : `${volume} dB`}</output>
+        <output>{volume <= -40 ? 'Silent' : `${volume > 0 ? '+' : ''}${volume.toFixed(1)} dB`}</output>
       </label>
       <button id="panic" className="plain" onClick={() => send({ name: 'panic' })}>Panic</button>
     </section>
@@ -367,10 +457,13 @@ function App() {
   const [midi, setMidi] = useState<MidiState>();
   const [rack, setRack] = useState<RackState>();
   const [library, setLibrary] = useState<PluginState>();
+  const [banks, setBanks] = useState<Bank[]>([]);
+  const [controls, setControls] = useState<ControlState>();
   const [selected, setSelected] = useState(0);
 
   useEffect(() => {
     const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi), listen<RackState>('rack', setRack),
+      listen<Bank[]>('banks', setBanks), listen<ControlState>('controls', setControls),
       listen<PluginState>('plugins', (news) => setLibrary((old) => ({ ...old, ...news })))];
     send({ name: 'state' });
     return () => removers.forEach((remove) => remove());
@@ -455,9 +548,11 @@ function App() {
 
       {meters && <TrackStrips meters={meters} rack={rack} selected={selected} onSelect={setSelected} />}
 
-      <TrackPanel rack={rack} meters={meters} track={selected} ready={ready} />
+      <TrackPanel rack={rack} banks={banks} meters={meters} track={selected} ready={ready} />
 
       <PluginPanel library={library} track={selected} />
+
+      <ControllerPanel state={controls} />
 
       <MidiPanel midi={midi} />
 
