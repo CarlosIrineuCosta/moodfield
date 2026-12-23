@@ -31,8 +31,9 @@ static std::optional<WebBrowserComponent::Resource> findResource (const String& 
     return {};
 }
 
-MainView::MainView (AudioEngine& e, const AppFolders& f)
+MainView::MainView (AudioEngine& e, MidiMonitor& m, const AppFolders& f)
     : engine (e),
+      midi (m),
       folders (f),
       browser (WebBrowserComponent::Options()
                    .withBackend (WebBrowserComponent::Options::Backend::webview2)
@@ -97,7 +98,10 @@ void MainView::handleCommand (const var& command)
     else if (name == "stop")
         engine.stop();
     else if (name == "rescan")
+    {
         engine.rescan();
+        midi.rescan();
+    }
     else if (name == "open")
         openDevice (command["type"].toString(), command["device"].toString(), (double) command["rate"], (int) command["buffer"]);
 
@@ -109,6 +113,7 @@ void MainView::sendState()
     auto state = engine.describe();
     state.getDynamicObject()->setProperty ("error", error);
     browser.emitEventIfBrowserIsVisible ("state", state);
+    browser.emitEventIfBrowserIsVisible ("midi", midi.takeChanges (true));
 }
 
 void MainView::timerCallback()
@@ -119,4 +124,6 @@ void MainView::timerCallback()
         Logger::writeToLog (playing ? String ("Tone started") : "Tone stopped: " + engine.summary());
     wasPlaying = playing;
     browser.emitEventIfBrowserIsVisible ("meters", meters);
+    if (const auto changes = midi.takeChanges(); ! changes.isVoid())
+        browser.emitEventIfBrowserIsVisible ("midi", changes);
 }

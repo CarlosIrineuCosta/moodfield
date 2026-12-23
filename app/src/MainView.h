@@ -4,12 +4,13 @@
 
 #include "AppFolders.h"
 #include "AudioEngine.h"
+#include "MidiMonitor.h"
 
 /** The WebView and its messages. The audio engine lives outside it. */
 class MainView final : public juce::Component, private juce::Timer
 {
 public:
-    MainView (AudioEngine&, const AppFolders&);
+    MainView (AudioEngine&, MidiMonitor&, const AppFolders&);
     void resized() override { browser.setBounds (getLocalBounds()); }
 
 private:
@@ -20,6 +21,7 @@ private:
     void timerCallback() override;
 
     AudioEngine& engine;
+    MidiMonitor& midi;
     const AppFolders& folders;
     juce::String error;
     bool wasPlaying = false;

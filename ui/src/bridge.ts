@@ -24,6 +24,11 @@ export interface Meters {
   seconds: number;
 }
 
+export interface MidiState {
+  ports: { name: string; open: boolean; count: number }[];
+  recent: { port: string; text: string; raw: string }[];
+}
+
 export type Command =
   | { name: 'state' | 'rescan' | 'start' | 'stop' }
   | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };
@@ -38,7 +43,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

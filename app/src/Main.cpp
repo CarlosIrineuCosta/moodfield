@@ -3,6 +3,7 @@
 #include "AppFolders.h"
 #include "AudioEngine.h"
 #include "MainView.h"
+#include "MidiMonitor.h"
 
 class MoodfieldApp final : public juce::JUCEApplication
 {
@@ -19,12 +20,20 @@ public:
         juce::Logger::setCurrentLogger (logger.get());
 
         engine = std::make_unique<AudioEngine> (arguments.contains ("--muted"));
-        window = std::make_unique<Window> (*engine, folders);
+        midi = std::make_unique<MidiMonitor>();
+        window = std::make_unique<Window> (*engine, *midi, folders);
+
+        if (arguments.contains ("--inject-midi"))
+        {
+            midi->inject ("Test port", juce::MidiMessage::controllerEvent (1, 7, 64));
+            midi->inject ("Test port", juce::MidiMessage::noteOn (2, 60, (juce::uint8) 100));
+        }
     }
 
     void shutdown() override
     {
         window.reset();
+        midi.reset();
         engine.reset();
         juce::Logger::setCurrentLogger (nullptr);
         logger.reset();
@@ -33,14 +42,14 @@ public:
 private:
     struct Window final : juce::DocumentWindow
     {
-        Window (AudioEngine& engine, const AppFolders& folders)
+        Window (AudioEngine& engine, MidiMonitor& midi, const AppFolders& folders)
             : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons)
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainView (engine, folders), false);
+            setContentOwned (new MainView (engine, midi, folders), false);
             setResizable (true, false);
             setResizeLimits (560, 520, 8000, 8000);
-            centreWithSize (900, 680);
+            centreWithSize (900, 800);
             setVisible (true);
         }
 
@@ -50,6 +59,7 @@ private:
     AppFolders folders;
     std::unique_ptr<juce::FileLogger> logger;
     std::unique_ptr<AudioEngine> engine;
+    std::unique_ptr<MidiMonitor> midi;
     std::unique_ptr<Window> window;
 };
 

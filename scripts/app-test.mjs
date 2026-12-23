@@ -13,7 +13,7 @@ rmSync(data, { recursive: true, force: true });
 mkdirSync(data, { recursive: true });
 
 const port = 9333;
-const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--muted'], {
+const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--muted', '--inject-midi'], {
   cwd: data,
   env: {
     ...process.env,
@@ -59,6 +59,10 @@ try {
   await call('Network.enable');
   check(await until(`!!${button}`), 'the screen shows the controls');
   check(await run(`${button}.disabled`), 'the button is disabled before a device is chosen');
+
+  check(await until(`document.querySelector('.messages li')?.textContent.includes('Note on')`), 'the MIDI monitor shows the latest message first');
+  check(await run(`document.querySelectorAll('.messages li')[1].textContent.includes('CC 7 = 64, channel 1')`), 'the MIDI monitor shows a CC message');
+  console.log(`       MIDI ports: ${await run(`[...document.querySelectorAll('.ports li')].map((li) => li.textContent).join(' | ')`)}`);
 
   const chosen = await run(`(() => {
     const select = document.querySelector('select');

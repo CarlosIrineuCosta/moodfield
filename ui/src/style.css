@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--field); color: var(--text); font: 400 15px/1.5 Roboto, sans-serif; }
 main { max-width: 860px; min-height: 100vh; margin: 0 auto; padding: 28px 32px; display: flex; flex-direction: column; gap: 24px; }
-h1, button.main { font-family: Montserrat, sans-serif; font-weight: 500; }
+h1, h2, button.main { font-family: Montserrat, sans-serif; font-weight: 500; }
 h1 { margin: 0; font-size: 24px; }
 p { margin: 0; color: var(--soft); }
 .notice { color: var(--light); }
@@ -17,8 +17,19 @@ button:hover:not(:disabled) { border-color: var(--light); }
 :disabled { opacity: 0.5; cursor: default; }
 :focus-visible { outline: 2px solid var(--light); outline-offset: 2px; }
 .tone { flex: 1; display: grid; place-content: center; justify-items: center; gap: 18px; text-align: center; }
-.light { width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle, #fff1d8 0%, var(--light) 28%, transparent 70%); transition: opacity 120ms linear; }
+.light { width: 120px; height: 120px; border-radius: 50%; background: radial-gradient(circle, #fff1d8 0%, var(--light) 28%, transparent 70%); transition: opacity 120ms linear; }
 button.main { min-width: 220px; min-height: 52px; font-family: Montserrat, sans-serif; font-size: 16px; }
 .readout { margin: 0; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); padding-top: 16px; }
 dt { color: var(--soft); font-size: 13px; }
 dd { margin: 0; font-size: 18px; font-variant-numeric: tabular-nums; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+.midi ul, .midi ol { margin: 0; padding: 0; list-style: none; }
+.ports { display: flex; flex-wrap: wrap; gap: 6px 28px; }
+.ports li { display: flex; align-items: center; gap: 8px; }
+.count { color: var(--soft); font-variant-numeric: tabular-nums; }
+.lamp { width: 14px; height: 14px; border-radius: 50%; background: var(--line); }
+.lamp.flash { animation: flash 700ms ease-out; }
+@keyframes flash { from { background: #fff1d8; box-shadow: 0 0 14px 4px var(--light); } to { background: var(--line); box-shadow: none; } }
+.messages { margin-top: 10px !important; min-height: 184px; font-size: 14px; }
+.messages li { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 12px; line-height: 23px; color: var(--soft); }
+.messages li:first-child { color: var(--text); }

@@ -13,7 +13,8 @@ target_sources(moodfield PRIVATE
     src/AppFolders.cpp
     src/AudioEngine.cpp
     src/Main.cpp
-    src/MainView.cpp)
+    src/MainView.cpp
+    src/MidiMonitor.cpp)
 
 target_compile_definitions(moodfield PRIVATE
     JUCE_ASIO=1

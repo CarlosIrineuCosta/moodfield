@@ -5,7 +5,7 @@ import './style.css';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type AudioState, type Meters, listen, send } from './bridge';
+import { type AudioState, type Meters, type MidiState, listen, send } from './bridge';
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -28,12 +28,38 @@ function Choice(props: {
   );
 }
 
+function MidiPanel({ midi }: { midi?: MidiState }) {
+  return (
+    <section className="midi" aria-label="MIDI input">
+      <h2>MIDI input</h2>
+      <ul className="ports">
+        {midi?.ports.map((port) => (
+          <li key={port.name}>
+            {/* A new key restarts the flash for each message. */}
+            <span key={port.count} className={port.count > 0 ? 'lamp flash' : 'lamp'} aria-hidden="true" />
+            {port.name}
+            <span className="count">{port.open ? `${port.count} messages` : 'Not open'}</span>
+          </li>
+        ))}
+        {midi?.ports.length === 0 && <li>No MIDI input found.</li>}
+      </ul>
+      <ol className="messages">
+        {midi?.recent.map((message, i) => (
+          <li key={i}><span>{message.text}</span><span>{message.port}</span><code>{message.raw}</code></li>
+        ))}
+        {midi?.recent.length === 0 && <li>No message yet. Turn a knob.</li>}
+      </ol>
+    </section>
+  );
+}
+
 function App() {
   const [state, setState] = useState<AudioState>();
   const [meters, setMeters] = useState<Meters>();
+  const [midi, setMidi] = useState<MidiState>();
 
   useEffect(() => {
-    const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters)];
+    const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi)];
     send({ name: 'state' });
     return () => removers.forEach((remove) => remove());
   }, []);
@@ -77,6 +103,8 @@ function App() {
         </button>
         <p>{ready ? 'A quiet 220 Hz tone at -36 dBFS.' : 'Choose an output first.'}</p>
       </section>
+
+      <MidiPanel midi={midi} />
 
       <dl className="readout">
         <div><dt>Time</dt><dd>{clock(meters?.seconds ?? 0)}</dd></div>
