@@ -1,7 +1,39 @@
 # Moodfield
 
-Moodfield is a local Windows instrument for drones and evolving textures, built with C++/JUCE 8 and a React screen, hosting VST3 plugins and using a Behringer BCR2000 as its control surface.
+Moodfield is a local Windows instrument for drones and evolving textures. It is built with C++, JUCE 9 and a React screen. It will host VST3 plugins and use a Behringer BCR2000 as its control surface.
 
-Status: specification stage, no code yet
+Status: milestone M0, toolchain and sound. The app plays a quiet test tone. It does not host plugins yet.
+
+## Build on Windows
+
+You need Git, Visual Studio 2022 Build Tools with C++ and CMake, a Windows SDK and the WebView2 Runtime.
+
+```powershell
+./scripts/setup.ps1
+./scripts/build.ps1
+```
+
+`setup.ps1` downloads Node and the WebView2 SDK into `.tools/`. It installs nothing in Windows. The app is `build/app/moodfield_artefacts/Release/Moodfield.exe`.
+
+## Test the core on Linux
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+## Settings
+
+Copy `.env.example` to `.env`. Git ignores `.env`. The app keeps its settings, logs and browser data in `userdata/`, which Git also ignores.
+
+Start the app with `--muted` to run the full audio path without sound.
+
+## Documents
+
+- [Specification](docs/SPEC-v0.1.md)
+- [Versions](docs/VERSIONS.md)
+- [Third-party software](THIRD_PARTY.md)
+- [Plugin candidates](docs/wiki/Plugin-Candidates.md)
 
 Licence: GNU Affero General Public License v3.0 (AGPL-3.0).

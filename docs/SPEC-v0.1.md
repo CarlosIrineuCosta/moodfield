@@ -4,19 +4,21 @@ For: Claude Code. This is a binding spec, not a discussion.
 
 `moodfield` is a working name. Date: 22 December 2026.
 
+Changed on 23 December 2026 with the owner's approval: JUCE 9 replaces JUCE 8, WASAPI joins ASIO for development, and app data stays in `userdata/`.
+
 ## 1. Context and decision
 
 Moodfield is a local Windows instrument for drones, slow loops and morphing textures. The player chooses a mood, not notes. Four layers sound continuously and move between moods at their own speeds. The player controls it with a Behringer BCR2000, the screen or an optional AI driver.
 
 Decisions:
 
-1. The app is a native C++ program built on JUCE 8. JUCE handles audio, MIDI and VST3 hosting.
+1. The app is a native C++ program built on JUCE 9. JUCE handles audio, MIDI and VST3 hosting.
 2. The screen is a React and Vite app inside the JUCE WebView (WebView2 on Windows).
 3. The app hosts 64-bit VST3 plugins only. VST2, 32-bit plugins and MIDI output are outside v0.1.
 4. VCV Rack is not a dependency. Cardinal or Rack Pro can load as an ordinary VST3 plugin.
 5. The app runs on a **Windows audio machine**, because the ASIO driver, the plugins and the BCR2000 are there.
 6. Platform-neutral code lives in a core library with no JUCE GUI or audio-device dependency. Its tests also run on a Linux **development server**.
-7. The project is open source under AGPL-3.0, which matches the open-source licence of JUCE 8.
+7. The project is open source under AGPL-3.0, which matches the open-source licence of JUCE 9.
 8. The app needs no cloud service or login.
 9. Machine-specific values and AI keys live in `.env`. The repository contains `.env.example` only.
 10. MIDI, the screen and the AI driver are equal control sources. All three send the same control messages.
@@ -60,13 +62,13 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 
 ### M0: toolchain and sound
 
-- [ ] Pin the current stable JUCE 8 tag as a Git submodule. Record the tag in `docs/VERSIONS.md`.
+- [ ] Pin the current stable JUCE 9 tag as a Git submodule. Record the tag in `docs/VERSIONS.md`.
 - [ ] Use CMake. Provide `core-tests` for Linux and Windows, and `moodfield` for Windows.
 - [ ] Add `.env` and `.env.*` to `.gitignore`, with an exception for `.env.example`, before the first commit.
-- [ ] Read `.env` from the working folder, then from the app's user-data folder. Let real environment variables override both.
+- [ ] Read `.env` from the working folder, then from the project folder, then from the app's data folder. The data folder is `userdata/` inside the project, never AppData. `MOODFIELD_DATA_DIR` can move it. Let real environment variables override both.
 - [ ] Add a check to CI and to the pre-commit hook that rejects secrets, private addresses and absolute user paths.
 - [ ] Add a `LICENSE` file (AGPL-3.0), a `README.md` and `THIRD_PARTY.md`.
-- [ ] Open the audio device through ASIO. List the drivers, sample rates and buffer sizes that the driver reports. Do not hard-code them.
+- [ ] Open the audio device through ASIO. Offer shared WASAPI for development without the ASIO interface. List the drivers, sample rates and buffer sizes that the driver reports. Do not hard-code them.
 - [ ] Default to 48 kHz and 512 samples if the driver offers them.
 - [ ] Process audio as 32-bit float.
 - [ ] Show a React page in the WebView. Bundle all assets locally, including the Montserrat and Roboto fonts.
