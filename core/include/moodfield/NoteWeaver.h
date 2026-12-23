@@ -1,0 +1,32 @@
+#pragma once
+
+#include <array>
+#include <span>
+
+namespace moodfield
+{
+/** Turns the changing pitches of a few voices into notes for an instrument. A new note starts
+    before the old one ends, so any instrument can crossfade. It never allocates and never locks. */
+class NoteWeaver
+{
+public:
+    static constexpr int maxVoices = 8;
+    struct Event { int note; bool on; };
+
+    /** Call it once for each audio block. The result is valid until the next call. */
+    std::span<const Event> update (std::span<const int> notes, int overlapSamples, int numSamples) noexcept;
+
+    /** Ends every note that sounds. */
+    std::span<const Event> releaseAll() noexcept;
+
+private:
+    struct Voice { int note = -1, old = -1, samplesLeft = 0; };
+    void begin (int note) noexcept;
+    void end (int note) noexcept;
+
+    std::array<Voice, maxVoices> voices {};
+    std::array<int, 128> holders {}; // Two voices can share a note for a moment.
+    std::array<Event, 128> events {};
+    std::size_t numEvents = 0;
+};
+}

@@ -6,6 +6,9 @@
 #include "MidiMonitor.h"
 #include "PluginLibrary.h"
 
+#define NOMINMAX
+#include <windows.h>
+
 class MoodfieldApp final : public juce::JUCEApplication
 {
 public:
@@ -23,7 +26,12 @@ public:
         engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"));
         midi = std::make_unique<MidiMonitor>();
         library = std::make_unique<PluginLibrary> (folders);
+        const auto previous = GetForegroundWindow();
         window = std::make_unique<Window> (*engine, *midi, *library, folders);
+
+        // A test must not take the keyboard from the person who uses the computer.
+        if (arguments.contains ("--test-mode") && previous != nullptr)
+            SetForegroundWindow (previous);
 
         if (arguments.contains ("--inject-midi"))
         {

@@ -23,3 +23,7 @@ A bad USB adapter can make the unit appear in Windows and open without an error,
 The owner reports that Windows 11 no longer accepts the Automap 4 driver. On the audio machine, Windows shows a failed driver load for the Nocturn. The Automap MIDI port itself is still present.
 
 This does not affect Moodfield. It affects the owner's Lightroom setup. Check it later: find the exact Windows error, the last driver version and an alternative without the driver.
+
+## Usual Suspects plugins
+
+Each synth and effect copies real hardware and needs the firmware file of that hardware in its own `roms` folder. Without it the plugin loads, shows "Device Initialization failed" and stays silent. Checked on 23 December 2026 with Vavra. The owner must supply these files. Never commit them.

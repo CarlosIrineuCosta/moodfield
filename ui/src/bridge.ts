@@ -18,7 +18,7 @@ export interface AudioState {
 export interface Meters {
   running: boolean;
   playing: boolean;
-  source: 'tone' | 'drone';
+  source: 'tone' | 'drone' | 'plugins';
   mood: number;
   muted: boolean;
   speed: number;
@@ -45,11 +45,15 @@ export interface PluginState {
   skipped?: { file: string; name: string; reason: string }[];
 }
 
+export interface RackState { instrument: string; effect: string; loading: string; error: string }
+
 export type Command =
   | { name: 'state' | 'rescan' | 'stop' }
-  | { name: 'start'; source: 'tone' | 'drone' }
+  | { name: 'start'; source: 'tone' | 'drone' | 'plugins' }
   | { name: 'mood'; index: number }
   | { name: 'panic' | 'scanPlugins' | 'cancelScan' }
+  | { name: 'loadPlugin'; id: string }
+  | { name: 'openPlugin' | 'removePlugin'; slot: number }
   | { name: 'retryPlugin'; file: string }
   | { name: 'mute'; value: boolean }
   | { name: 'speed'; value: number }
@@ -66,7 +70,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

@@ -4,6 +4,7 @@ add_library(moodfield-core STATIC
     src/EnvConfig.cpp
     src/Fade.cpp
     src/MasterStage.cpp
+    src/NoteWeaver.cpp
     src/SafetyStage.cpp
     src/TestTone.cpp)
 target_include_directories(moodfield-core PUBLIC include)

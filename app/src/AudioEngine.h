@@ -6,8 +6,11 @@
 #include <moodfield/DronePreview.h>
 #include <moodfield/Fade.h>
 #include <moodfield/MasterStage.h>
+#include <moodfield/NoteWeaver.h>
 #include <moodfield/SafetyStage.h>
 #include <moodfield/TestTone.h>
+
+#include "PluginRack.h"
 
 /** Owns the audio device and the master path. Call every public method on the message thread. */
 class AudioEngine final : private juce::AudioIODeviceCallback
@@ -18,7 +21,7 @@ public:
     ~AudioEngine() override;
 
     juce::String open (const juce::String& type, const juce::String& device, double sampleRate, int bufferSize);
-    enum class Source { tone, drone };
+    enum class Source { tone, drone, plugins };
     void start (Source);
     void setMood (int index) noexcept { mood = juce::jlimit (0, moodfield::DronePreview::numMoods - 1, index); }
     void stop();
@@ -37,6 +40,10 @@ public:
     /** Finds a device by name. ASIO devices come first. Returns {type, device}. */
     std::pair<juce::String, juce::String> findDevice (const juce::String& name);
     void rescan();
+
+    juce::String loadPlugin (PluginRack::Slot, const juce::PluginDescription&);
+    void removePlugin (PluginRack::Slot);
+    PluginRack& plugins() { return rack; }
     juce::var describe();
 
     /** Also resets the peak, so call it from one place only. */
@@ -60,6 +67,7 @@ private:
     int dropouts();
     double seconds() const;
 
+    PluginRack rack; // It must outlive the device manager.
     Manager manager;
     const bool testMode;
     int xRunsAtStart = 0;
@@ -83,6 +91,11 @@ private:
     moodfield::Fade fade;
     moodfield::TestTone tone;
     moodfield::DronePreview drone;
+    moodfield::NoteWeaver weaver;
+    juce::MidiBuffer notes;
+    std::vector<float> unused; // The drone sets the notes for the plugins. Its own sound is not used then.
+    bool panicSent = false;
+    const float* const* playPlugins (bool playing, int numSamples) noexcept;
     moodfield::SafetyStage safety;
     moodfield::MasterStage master;
     juce::int64 lastCallback = 0;

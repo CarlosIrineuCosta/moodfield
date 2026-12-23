@@ -3,6 +3,7 @@
 #include <moodfield/EnvConfig.h>
 #include <moodfield/Fade.h>
 #include <moodfield/MasterStage.h>
+#include <moodfield/NoteWeaver.h>
 #include <moodfield/SafetyStage.h>
 #include <moodfield/TestTone.h>
 
@@ -248,6 +249,49 @@ static void droneResetIsSilent()
     CHECK (std::all_of (left.begin(), left.begin() + 480, [] (float x) { return std::abs (x) < 0.001f; }));
 }
 
+static void notesOverlapAndNeverStick()
+{
+    NoteWeaver weaver;
+    std::array<int, 2> notes { 50, 57 };
+    CHECK (weaver.update (notes, 1000, 100).size() == 2);
+    CHECK (weaver.update (notes, 1000, 100).empty());
+
+    notes[0] = 52;
+    auto events = weaver.update (notes, 1000, 100);
+    CHECK (events.size() == 1 && events[0].note == 52 && events[0].on); // The old note still sounds.
+    int blocks = 0;
+    while (weaver.update (notes, 1000, 100).empty() && blocks < 100)
+        ++blocks;
+    CHECK (blocks == 9);
+
+    // Random movement: each note starts once and ends once.
+    std::array<bool, 128> sounding {};
+    NoteWeaver other;
+    bool correct = true;
+    const auto apply = [&] (std::span<const NoteWeaver::Event> list)
+    {
+        for (const auto& event : list)
+        {
+            correct = correct && sounding[static_cast<std::size_t> (event.note)] != event.on;
+            sounding[static_cast<std::size_t> (event.note)] = event.on;
+        }
+    };
+    unsigned seed = 7;
+    std::array<int, 4> four { 40, 41, 42, 43 };
+    for (int i = 0; i < 20000; ++i)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        four[(seed >> 16) % 4] = 40 + static_cast<int> ((seed >> 20) % 6);
+        apply (other.update (four, 500, 100));
+        for (auto note : four)
+            correct = correct && sounding[static_cast<std::size_t> (note)];
+    }
+    apply (other.releaseAll());
+    CHECK (correct);
+    CHECK (std::none_of (sounding.begin(), sounding.end(), [] (bool on) { return on; }));
+    CHECK (other.releaseAll().empty());
+}
+
 static void droneIsSafeAndSmooth()
 {
     for (auto [rate, speed] : { std::pair { 44100.0, 1.0f }, { 48000.0, 1.0f }, { 96000.0, 0.25f }, { 48000.0, 8.0f } })
@@ -377,6 +421,7 @@ int main()
     masterVolumeIsSmoothAndNeverBoosts();
     muteIsFastAndHolds();
     lowVolumeHoldsARunawaySource();
+    notesOverlapAndNeverStick();
     droneResetIsSilent();
     droneIsSafeAndSmooth();
     droneMovesOnlyVoicesThatDiffer();

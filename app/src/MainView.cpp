@@ -94,8 +94,21 @@ void MainView::handleCommand (const var& command)
 {
     const auto name = command["name"].toString();
 
+    const auto source = command["source"].toString();
+    const auto slot = (int) command["slot"] == 1 ? PluginRack::effect : PluginRack::instrument;
+
     if (name == "start")
-        engine.start (command["source"].toString() == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
+        engine.start (source == "plugins" ? AudioEngine::Source::plugins
+                      : source == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
+    else if (name == "loadPlugin")
+        loadPlugin (command["id"].toString());
+    else if (name == "removePlugin")
+    {
+        engine.removePlugin (slot);
+        sendRack();
+    }
+    else if (name == "openPlugin")
+        engine.plugins().openWindow (slot, getTopLevelComponent()->getPosition().translated (60 + 60 * slot, 80 + 60 * slot));
     else if (name == "stop")
         engine.stop();
     else if (name == "mute")
@@ -127,8 +140,40 @@ void MainView::handleCommand (const var& command)
         sendState();
 }
 
+void MainView::loadPlugin (const String& id)
+{
+    for (const auto& type : library.plugins())
+    {
+        if (type.createIdentifierString() != id)
+            continue;
+
+        // A large plugin blocks this thread for a moment. Show its name first.
+        sendRack (type.name);
+        Timer::callAfterDelay (100, [safe = SafePointer (this), type]
+        {
+            if (safe == nullptr)
+                return;
+            const auto problem = safe->engine.loadPlugin (type.isInstrument ? PluginRack::instrument : PluginRack::effect, type);
+            safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
+            safe->sendRack();
+        });
+        return;
+    }
+}
+
+void MainView::sendRack (const String& loading)
+{
+    auto* state = new DynamicObject();
+    state->setProperty ("instrument", engine.plugins().name (PluginRack::instrument));
+    state->setProperty ("effect", engine.plugins().name (PluginRack::effect));
+    state->setProperty ("loading", loading);
+    state->setProperty ("error", rackError);
+    browser.emitEventIfBrowserIsVisible ("rack", var (state));
+}
+
 void MainView::sendState()
 {
+    sendRack();
     auto state = engine.describe();
     state.getDynamicObject()->setProperty ("error", error);
     browser.emitEventIfBrowserIsVisible ("state", state);

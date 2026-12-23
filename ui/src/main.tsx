@@ -5,7 +5,7 @@ import './style.css';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type AudioState, type Meters, type MidiState, listen, send, type PluginState } from './bridge';
+import { type AudioState, type Meters, type MidiState, listen, send, type PluginState, type RackState } from './bridge';
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -25,6 +25,26 @@ function Choice(props: {
         {props.options.map((o) => <option key={o.value} value={o.value}>{o.text}</option>)}
       </select>
     </label>
+  );
+}
+
+function RackPanel({ rack }: { rack?: RackState }) {
+  return (
+    <section className="plugins" aria-label="Layer 1">
+      <h2>Layer 1</h2>
+      <ul className="list rack">
+        {(['instrument', 'effect'] as const).map((kind, slot) => (
+          <li key={kind}>
+            <span>{kind === 'instrument' ? 'Instrument' : 'Effect'}</span>
+            <strong id={`slot-${kind}`}>{rack?.[kind] || 'Empty'}</strong>
+            <button className="plain" disabled={!rack?.[kind]} onClick={() => send({ name: 'openPlugin', slot })}>Open window</button>
+            <button className="plain" disabled={!rack?.[kind]} onClick={() => send({ name: 'removePlugin', slot })}>Remove</button>
+          </li>
+        ))}
+      </ul>
+      {rack?.loading && <p role="status">Loading {rack.loading}</p>}
+      {rack?.error && <p className="error" role="alert">{rack.error}</p>}
+    </section>
   );
 }
 
@@ -53,7 +73,8 @@ function PluginPanel({ library }: { library?: PluginState }) {
       )}
       <ul className="list">
         {shown.map((p) => (
-          <li key={p.id}><span>{p.name}</span><span>{p.maker}</span><span>{p.instrument ? 'Instrument' : 'Effect'}</span></li>
+          <li key={p.id}><span>{p.name}</span><span>{p.maker}</span><span>{p.instrument ? 'Instrument' : 'Effect'}</span>
+            <button className="plain load" aria-label={`Load ${p.name}`} onClick={() => send({ name: 'loadPlugin', id: p.id })}>Load</button></li>
         ))}
       </ul>
       {matches.length > shown.length && <p>{matches.length - shown.length} more. Search to find them.</p>}
@@ -132,10 +153,11 @@ function App() {
   const [state, setState] = useState<AudioState>();
   const [meters, setMeters] = useState<Meters>();
   const [midi, setMidi] = useState<MidiState>();
+  const [rack, setRack] = useState<RackState>();
   const [library, setLibrary] = useState<PluginState>();
 
   useEffect(() => {
-    const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi),
+    const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi), listen<RackState>('rack', setRack),
       listen<PluginState>('plugins', (news) => setLibrary((old) => ({ ...old, ...news })))];
     send({ name: 'state' });
     return () => removers.forEach((remove) => remove());
@@ -180,11 +202,11 @@ function App() {
       <section className="tone">
         <div className="light" style={{ opacity: 0.12 + glow * 0.88 }} aria-hidden="true" />
         <div className="row">
-          {(['drone', 'tone'] as const).map((source) => {
+          {(['plugins', 'drone', 'tone'] as const).map((source) => {
             const active = playing && meters?.source === source;
-            const label = source === 'drone' ? 'drone preview' : 'test tone';
+            const label = { plugins: 'plugins', drone: 'drone preview', tone: 'test tone' }[source];
             return (
-              <button key={source} id={source} className={active ? 'main active' : 'main'} disabled={!ready || (playing && !active)}
+              <button key={source} id={source} className={active ? 'main active' : 'main'} disabled={!ready || (playing && !active) || (source === 'plugins' && !rack?.instrument)}
                 onClick={() => send(active ? { name: 'stop' } : { name: 'start', source })}>
                 {active ? `Stop ${label}` : `Start ${label}`}
               </button>
@@ -205,6 +227,8 @@ function App() {
         </label>
         <p>{hint}</p>
       </section>
+
+      <RackPanel rack={rack} />
 
       <PluginPanel library={library} />
 

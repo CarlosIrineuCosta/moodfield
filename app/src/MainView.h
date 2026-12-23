@@ -19,13 +19,15 @@ private:
     void openDevice (const juce::String& type, const juce::String& device, double rate, int buffer);
     void openSavedDevice();
     void sendState();
+    void sendRack (const juce::String& loading = {});
+    void loadPlugin (const juce::String& id);
     void timerCallback() override;
 
     AudioEngine& engine;
     MidiMonitor& midi;
     PluginLibrary& library;
     const AppFolders& folders;
-    juce::String error;
+    juce::String error, rackError;
     bool wasPlaying = false;
     juce::WebBrowserComponent browser;
 };
