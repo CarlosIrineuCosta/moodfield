@@ -6,6 +6,7 @@ add_library(moodfield-core STATIC
     src/MasterStage.cpp
     src/NoteWeaver.cpp
     src/SafetyStage.cpp
+    src/SpaceReverb.cpp
     src/TestTone.cpp)
 target_include_directories(moodfield-core PUBLIC include)
 target_compile_features(moodfield-core PUBLIC cxx_std_20)

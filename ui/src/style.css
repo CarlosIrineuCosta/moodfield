@@ -53,3 +53,13 @@ h2 { margin: 0 0 8px; font-size: 16px; }
 .plugins .list span:not(:first-child) { color: var(--soft); }
 .plugins .rack li { grid-template-columns: 100px 1fr auto auto; }
 .plugins .skipped li { grid-template-columns: 2fr 2fr auto; }
+.sounds p { color: var(--soft); }
+.sounds .tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.sounds .plain[aria-pressed='true'] { border-color: var(--light); color: var(--light); }
+.sound-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.piano { display: flex; height: 110px; margin: 8px 0 14px; touch-action: none; user-select: none; }
+.piano button { min-width: 0; min-height: 0; padding: 0 0 6px; border-radius: 0 0 4px 4px; font-size: 11px; }
+.piano .white { flex: 1; display: flex; align-items: flex-end; justify-content: center; background: #d9dce3; border: 1px solid #0b0d12; color: #3a3f4b; }
+.piano .black { z-index: 1; flex: 0 0 1.9%; height: 64%; margin: 0 -0.95%; background: #171a22; border: 1px solid #0b0d12; }
+.piano button.on { background: var(--light); }
+.piano button:disabled { opacity: 0.4; }

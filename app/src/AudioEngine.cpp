@@ -103,6 +103,35 @@ void AudioEngine::stop()
 {
     if (wantSound.exchange (false))
         stoppedAt = Time::getMillisecondCounter();
+    for (auto& key : keys)
+        key = false;
+}
+
+void AudioEngine::setKey (int note, bool down)
+{
+    if (! isPositiveAndBelow (note, (int) keys.size()))
+        return;
+    if (down && ! wantSound)
+    {
+        if (noteMode.exchange (Notes::keysOnly) != Notes::keysOnly)
+            startedByKey = true;
+        start (Source::plugins);
+        if (! wantSound)
+            return;
+    }
+    keys[(size_t) note] = down;
+}
+
+bool AudioEngine::playSurgePreset (const File& file, float gainDb)
+{
+    fadeOutAndWait();
+    if (! rack.loadSurgePreset (file))
+        return false;
+    pluginGain = Decibels::decibelsToGain (gainDb);
+    if (startedByKey)
+        setNotes (Notes::chord);
+    start (Source::plugins);
+    return true;
 }
 
 void AudioEngine::setMuted (bool shouldBeMuted)
@@ -128,6 +157,8 @@ String AudioEngine::loadPlugin (PluginRack::Slot slot, const PluginDescription& 
 {
     if (source == Source::plugins)
         fadeOutAndWait();
+    if (slot == PluginRack::instrument)
+        pluginGain = 1.0f;
     const auto error = rack.load (slot, description);
     Logger::writeToLog ("Load " + description.name + ": " + (error.isEmpty() ? "ok" : error));
     return error;
@@ -195,7 +226,13 @@ var AudioEngine::meters()
     root->setProperty ("playing", wantSound.load());
     root->setProperty ("source", source.load() == Source::drone ? "drone" : source.load() == Source::tone ? "tone" : "plugins");
     root->setProperty ("mood", mood.load());
-    root->setProperty ("oneNote", oneNote.load());
+    root->setProperty ("notes", noteMode.load() == Notes::chord ? "chord" : noteMode.load() == Notes::one ? "one" : "keys");
+    root->setProperty ("space", space.load());
+    Array<var> held;
+    for (int note = 0; note < 128; ++note)
+        if ((sounding[(size_t) note / 64].load() >> (note % 64) & 1) != 0)
+            held.add (note);
+    root->setProperty ("sounding", held);
     root->setProperty ("muted", muted.load());
     root->setProperty ("speed", speed.load());
     root->setProperty ("volumeDb", volumeDb.load());
@@ -225,6 +262,11 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     drone.prepare (rate);
     notes.ensureSize (8192);
     unused.assign ((size_t) device->getCurrentBufferSizeSamples(), 0.0f);
+    for (auto& channel : mix)
+        channel.assign (unused.size(), 0.0f);
+    reverb.setAmount (space.load());
+    reverb.prepare (rate);
+    reverbIsEmpty = true;
     rack.prepare (rate, device->getCurrentBufferSizeSamples());
     safety.prepare (rate);
     master.setVolumeDb (volumeDb.load());
@@ -250,7 +292,7 @@ void AudioEngine::audioDeviceError (const String& message)
     MessageManager::callAsync ([message] { Logger::writeToLog ("Audio device error: " + message); });
 }
 
-const float* const* AudioEngine::playPlugins (bool playing, int numSamples) noexcept
+bool AudioEngine::playPlugins (bool playing, int numSamples) noexcept
 {
     notes.clear();
     const auto add = [this] (std::span<const moodfield::NoteWeaver::Event> events)
@@ -265,8 +307,13 @@ const float* const* AudioEngine::playPlugins (bool playing, int numSamples) noex
         drone.process (unused.data(), unused.data(), numSamples);
         std::array<int, moodfield::DronePreview::numLayers> pitches {};
         for (int i = 0; i < (int) pitches.size(); ++i) // One voice from each layer. Pitch 0 is D1, note 26.
-            pitches[(size_t) i] = i > 0 && oneNote.load() ? -1 : 26 + drone.voicePitch (i * moodfield::DronePreview::voicesPerLayer);
+            pitches[(size_t) i] = noteMode.load() == Notes::keysOnly || (i > 0 && noteMode.load() == Notes::one) ? -1 : 26 + drone.voicePitch (i * moodfield::DronePreview::voicesPerLayer);
         add (weaver.update (pitches, (int) (rate * 3.0 / jmax (0.25f, speed.load())), numSamples));
+
+        std::array<bool, 128> down {};
+        for (size_t i = 0; i < down.size(); ++i)
+            down[i] = keys[i].load();
+        add (weaver.setKeys (down));
     }
     else
     {
@@ -278,7 +325,20 @@ const float* const* AudioEngine::playPlugins (bool playing, int numSamples) noex
             for (int controller : { 64, 120, 123 }) // Sustain off, all sound off, all notes off.
                 notes.addEvent (MidiMessage::controllerEvent (channel, controller, 0), 0);
     panicSent = clearing;
-    return rack.process (notes, numSamples);
+
+    std::array<uint64, 2> held {};
+    for (int note = 0; note < 128; ++note)
+        if (weaver.isSounding (note))
+            held[(size_t) note / 64] |= (uint64) 1 << (note % 64);
+    sounding[0] = held[0];
+    sounding[1] = held[1];
+
+    const auto* const* played = rack.process (notes, numSamples);
+    if (played == nullptr || numSamples > (int) mix[0].size())
+        return false;
+    for (size_t c = 0; c < mix.size(); ++c)
+        FloatVectorOperations::copyWithMultiply (mix[c].data(), played[c], pluginGain.load(), numSamples);
+    return true;
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputs, int numOutputs,
@@ -312,7 +372,18 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     drone.setMood (mood.load());
     drone.setSpeed (speed.load());
     drone.setFirstVoicesOnly (active == Source::plugins);
-    const auto* const* played = playPlugins (wanted && active == Source::plugins, numSamples);
+    const auto played = playPlugins (wanted && active == Source::plugins, numSamples);
+    if (played && active == Source::plugins && (wanted || ! fade.isSilent()))
+    {
+        reverb.setAmount (space.load());
+        reverb.process (mix[0].data(), mix[1].data(), numSamples);
+        reverbIsEmpty = false;
+    }
+    else if (! reverbIsEmpty)
+    {
+        reverb.reset(); // An old tail must not return with the next sound.
+        reverbIsEmpty = true;
+    }
     for (int i = 0; i < numSamples; ++i)
     {
         const auto gain = fade.next();
@@ -323,10 +394,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
                 drone.process (&left, &right, 1);
             else if (active == Source::tone)
                 left = right = tone.next();
-            else if (played != nullptr)
+            else if (played)
             {
-                left = played[0][i];
-                right = played[1][i];
+                left = mix[0][(size_t) i];
+                right = mix[1][(size_t) i];
             }
         }
         for (int c = 0; c < numOutputs; ++c)

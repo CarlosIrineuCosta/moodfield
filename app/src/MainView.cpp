@@ -1,5 +1,7 @@
 #include "MainView.h"
 
+#include "Sounds.h"
+
 #include <UiData.h>
 
 using namespace juce;
@@ -105,6 +107,8 @@ void MainView::handleCommand (const var& command)
     else if (name == "removePlugin")
     {
         engine.removePlugin (slot);
+        if (slot == PluginRack::instrument)
+            sound.clear();
         sendRack();
     }
     else if (name == "openPlugin")
@@ -113,8 +117,17 @@ void MainView::handleCommand (const var& command)
         engine.stop();
     else if (name == "mute")
         engine.setMuted ((bool) command["value"]);
-    else if (name == "oneNote")
-        engine.setOneNote ((bool) command["value"]);
+    else if (name == "notes")
+    {
+        const auto value = command["value"].toString();
+        engine.setNotes (value == "one" ? AudioEngine::Notes::one : value == "keys" ? AudioEngine::Notes::keysOnly : AudioEngine::Notes::chord);
+    }
+    else if (name == "key")
+        engine.setKey ((int) command["note"], (bool) command["down"]);
+    else if (name == "space")
+        engine.setSpace ((float) (double) command["value"]);
+    else if (name == "sound")
+        playSound (command["sound"].toString());
     else if (name == "speed")
         engine.setSpeed ((float) (double) command["value"]);
     else if (name == "panic")
@@ -142,6 +155,43 @@ void MainView::handleCommand (const var& command)
         sendState();
 }
 
+static bool isSurge (const PluginDescription& type) { return type.name == "Surge XT" && type.isInstrument; }
+
+File MainView::surgeData() const
+{
+    for (const auto& type : library.plugins())
+        if (isSurge (type))
+            for (auto folder = File (type.fileOrIdentifier); folder.getParentDirectory() != folder; folder = folder.getParentDirectory())
+                if (const auto data = folder.getSiblingFile ("SurgeXTData"); data.isDirectory())
+                    return data;
+    return {};
+}
+
+void MainView::playSound (const String& name)
+{
+    const auto found = std::find_if (sounds.begin(), sounds.end(), [&] (const Sound& s) { return name == s.name; });
+    if (found == sounds.end())
+        return;
+
+    sendRack (name);
+    Timer::callAfterDelay (50, [safe = SafePointer (this), wanted = *found]
+    {
+        if (safe == nullptr)
+            return;
+        String problem;
+        if (safe->engine.plugins().name (PluginRack::instrument) != "Surge XT")
+            for (const auto& type : safe->library.plugins())
+                if (isSurge (type))
+                    problem = safe->engine.loadPlugin (PluginRack::instrument, type);
+        if (problem.isEmpty() && ! safe->engine.playSurgePreset (safe->surgeData().getChildFile (wanted.file), wanted.gainDb))
+            problem = "The preset did not load";
+        safe->rackError = problem.isEmpty() ? String() : String (wanted.name) + ": " + problem;
+        safe->sound = problem.isEmpty() ? String (wanted.name) : String();
+        Logger::writeToLog ("Sound " + String (wanted.name) + ": " + (problem.isEmpty() ? "ok" : problem));
+        safe->sendRack();
+    });
+}
+
 void MainView::loadPlugin (const String& id)
 {
     for (const auto& type : library.plugins())
@@ -157,6 +207,8 @@ void MainView::loadPlugin (const String& id)
                 return;
             const auto problem = safe->engine.loadPlugin (type.isInstrument ? PluginRack::instrument : PluginRack::effect, type);
             safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
+            if (type.isInstrument)
+                safe->sound.clear();
             safe->sendRack();
         });
         return;
@@ -169,6 +221,13 @@ void MainView::sendRack (const String& loading)
     state->setProperty ("instrument", engine.plugins().name (PluginRack::instrument));
     state->setProperty ("effect", engine.plugins().name (PluginRack::effect));
     state->setProperty ("loading", loading);
+    state->setProperty ("sound", sound);
+    Array<var> available;
+    if (const auto data = surgeData(); data.isDirectory())
+        for (const auto& item : sounds)
+            if (data.getChildFile (item.file).existsAsFile())
+                available.add (item.name);
+    state->setProperty ("sounds", available);
     state->setProperty ("error", rackError);
     browser.emitEventIfBrowserIsVisible ("rack", var (state));
 }
@@ -194,5 +253,9 @@ void MainView::timerCallback()
     if (const auto changes = midi.takeChanges(); ! changes.isVoid())
         browser.emitEventIfBrowserIsVisible ("midi", changes);
     if (const auto changes = library.takeChanges(); ! changes.isVoid())
+    {
         browser.emitEventIfBrowserIsVisible ("plugins", changes);
+        if (changes.hasProperty ("plugins"))
+            sendRack(); // A scan can find the synth for the sounds.
+    }
 }

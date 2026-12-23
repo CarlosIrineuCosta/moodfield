@@ -20,7 +20,9 @@ export interface Meters {
   playing: boolean;
   source: 'tone' | 'drone' | 'plugins';
   mood: number;
-  oneNote: boolean;
+  notes: 'chord' | 'one' | 'keys';
+  sounding: number[];
+  space: number;
   muted: boolean;
   speed: number;
   volumeDb: number;
@@ -46,7 +48,7 @@ export interface PluginState {
   skipped?: { file: string; name: string; reason: string }[];
 }
 
-export interface RackState { instrument: string; effect: string; loading: string; error: string }
+export interface RackState { instrument: string; effect: string; loading: string; error: string; sound: string; sounds: string[] }
 
 export type Command =
   | { name: 'state' | 'rescan' | 'stop' }
@@ -56,7 +58,11 @@ export type Command =
   | { name: 'loadPlugin'; id: string }
   | { name: 'openPlugin' | 'removePlugin'; slot: number }
   | { name: 'retryPlugin'; file: string }
-  | { name: 'mute' | 'oneNote'; value: boolean }
+  | { name: 'mute'; value: boolean }
+  | { name: 'notes'; value: Meters['notes'] }
+  | { name: 'key'; note: number; down: boolean }
+  | { name: 'space'; value: number }
+  | { name: 'sound'; sound: string }
   | { name: 'speed'; value: number }
   | { name: 'volume'; db: number }
   | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };

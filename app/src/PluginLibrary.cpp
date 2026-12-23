@@ -4,6 +4,12 @@ using namespace juce;
 
 static int64 modified (const String& file) { return File (file).getLastModificationTime().toMilliseconds(); }
 
+/** A VST3 plugin can be a folder. Its description then names a file inside that folder. */
+static bool isInside (const PluginDescription& type, const String& file)
+{
+    return type.fileOrIdentifier == file || File (type.fileOrIdentifier).isAChildOf (File (file));
+}
+
 PluginLibrary::PluginLibrary (const AppFolders& appFolders)
     : Thread ("Plugin scan"),
       cacheFile (appFolders.data.getChildFile ("plugins.xml")),
@@ -17,6 +23,7 @@ PluginLibrary::PluginLibrary (const AppFolders& appFolders)
     folders.removeEmptyStrings();
     if (folders.isEmpty())
         folders.add (File::getSpecialLocation (File::globalApplicationsDirectory).getChildFile ("Common Files/VST3").getFullPathName());
+    folders.add (appFolders.data.getChildFile ("vst3").getFullPathName()); // Plugins that stay inside the project.
     load();
 }
 
@@ -37,15 +44,17 @@ void PluginLibrary::scan()
 
         // Forget the files that are gone.
         for (const auto& type : known.getTypes())
-            if (! files.contains (type.fileOrIdentifier))
+            if (std::none_of (files.begin(), files.end(), [&] (const String& file) { return isInside (type, file); }))
                 known.removeType (type);
         std::erase_if (scannedFiles, [&] (const auto& entry) { return ! files.contains (entry.first); });
         std::erase_if (skipped, [&] (const auto& entry) { return ! files.contains (entry.first); });
 
+        const auto types = known.getTypes();
         for (const auto& file : files)
         {
+            const auto isKnown = std::any_of (types.begin(), types.end(), [&] (const auto& type) { return isInside (type, file); });
             const auto scanned = scannedFiles.find (file);
-            if (skipped.count (file) == 0 && (scanned == scannedFiles.end() || scanned->second != modified (file)))
+            if (skipped.count (file) == 0 && (! isKnown || scanned == scannedFiles.end() || scanned->second != modified (file)))
                 wanted.add (file);
         }
     }
@@ -166,7 +175,7 @@ String PluginLibrary::scanFile (const String& file)
         return "No plugin found in the file";
 
     for (const auto& old : known.getTypes())
-        if (old.fileOrIdentifier == file)
+        if (isInside (old, file))
             known.removeType (old);
     for (const auto& description : found)
         known.addType (description);

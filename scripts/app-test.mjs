@@ -20,7 +20,7 @@ const fakes = join(data, 'plugins');
 mkdirSync(fakes);
 for (const name of ['moodfield-test-crash', 'moodfield-test-hang', 'not-a-plugin']) writeFileSync(join(fakes, `${name}.vst3`), 'test');
 const installed = join(process.env.CommonProgramFiles, 'VST3');
-const real = ['Vavra', 'CandyVerb'].map((name) => join(installed, `${name}.vst3`)).filter((file) => existsSync(file));
+const real = ['Surge XT', 'Surge XT Effects'].map((name) => join(installed, 'Surge Synth Team', `${name}.vst3`)).filter((file) => existsSync(file));
 
 const port = 9333;
 const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi'], {
@@ -172,7 +172,7 @@ try {
   await run(`document.querySelector('#scan').click()`);
   check(await until(`!!document.querySelector('#cancel-scan')`), 'the plugin scan starts');
   const scanned = `document.querySelector('.skipped')?.children.length === 3 && !!document.querySelector('#scan')`;
-  check(await until(scanned, 60000), 'the scan continues after a crash, a hang and a bad file');
+  check(await until(scanned, 90000), 'the scan continues after a crash, a hang and a bad file');
   const reasons = await run(`document.querySelector('.skipped')?.innerText ?? ''`);
   check(reasons.includes('Crashed') && reasons.includes('Took too long') && reasons.includes('No plugin found'), 'each skipped file shows its reason');
   check((await run(`document.querySelector('#scan-status').textContent`)).startsWith(`${real.length} `), `the scan finds ${real.length} real plugins`);
@@ -182,6 +182,7 @@ try {
   await run(`document.querySelector('#scan').click()`);
   await sleep(500);
   check(await run(`!!document.querySelector('#scan')`), 'a second scan has nothing to do');
+  check((await run(`document.querySelector('#scan-status').textContent`)).startsWith(`${real.length} `), 'a second scan forgets no plugin');
   check(readFileSync(join(data, 'plugins.xml'), 'utf8').includes('SKIPPED'), 'the plugin list is saved');
   check((await run(`document.querySelector('#dropouts').textContent`)) === '0', 'no dropout during the scan');
 
@@ -190,21 +191,41 @@ try {
     const load = (name) => run(`document.querySelector('[aria-label="Load ${name}"]').click()`);
     check(await run(`${plugins}.disabled`), 'the plugins cannot start before an instrument is loaded');
     await run(`${drone}.click()`);
-    await load('Vavra');
-    check(await until(`document.querySelector('#slot-instrument').textContent === 'Vavra'`, 30000), 'the instrument loads');
-    await load('CandyVerb');
-    check(await until(`document.querySelector('#slot-effect').textContent === 'CandyVerb'`, 30000), 'the effect loads');
+    await run(`document.querySelector('.sound').click()`);
+    check(await until(`document.querySelector('#slot-instrument').textContent === 'Surge XT'`, 30000), 'a sound loads its synth');
+    check(await until(`${plugins}.textContent.startsWith('Stop')`), 'the sound plays at once');
+    await run(`${plugins}.click()`);
+    await sleep(500);
+    await load('Surge XT Effects');
+    check(await until(`document.querySelector('#slot-effect').textContent === 'Surge XT Effects'`, 30000), 'the effect loads');
     await run(`document.querySelectorAll('.rack button:first-of-type').forEach((b) => b.click())`);
     await sleep(4000);
     await run(`${plugins}.click()`);
     level = -Infinity;
     for (let i = 0; i < 200 && level < -60; ++i) { await sleep(100); level = Math.max(level, await peak()); }
-    // Vavra is silent without its firmware file, so silence is a warning and not a failure.
-    console.log(level > -60 ? 'ok     the plugins make sound' : 'NOTE   the plugins are silent. Sound through a plugin is not tested');
+    check(level > -60, `the plugins make sound (${level} dBFS)`);
+    const shown = `document.querySelector('#sounding').textContent`;
+    check((await run(shown)).includes('D2') && (await run(shown)).includes('A3'), `the screen shows the notes (${await run(shown)})`);
     await sleep(8000);
     for (let i = 0; i < 10; ++i) { level = Math.max(level, await peak()); await sleep(100); }
     console.log(`       plugins: peak ${level} dBFS, load ${await run(`document.querySelectorAll('dd')[2].textContent`)}, dropouts ${await run(`document.querySelector('#dropouts').textContent`)}`);
     if (shot) writeFileSync(shot.replace('.png', '-plugins.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    const names = await run(`[...document.querySelectorAll('.sound')].map((b) => b.textContent)`);
+    for (const [i, name] of names.entries()) {
+      await run(`document.querySelectorAll('.sound')[${i}].click()`);
+      await until(`document.querySelectorAll('.sound')[${i}].getAttribute('aria-pressed') === 'true'`, 5000);
+      await sleep(2500);
+      level = -Infinity;
+      for (let n = 0; n < 5; ++n) { level = Math.max(level, await peak()); await sleep(100); }
+      check(level > -45 && level < -8, `${name} sounds at a safe level (${level} dBFS)`);
+    }
+    const key = (type) => run(`(() => { const k = document.querySelector('[data-note="62"]'); k.setPointerCapture = () => {}; k.dispatchEvent(new PointerEvent('${type}', { bubbles: true, pointerId: 1 })); })()`);
+    await run(`${plugins}.click()`);
+    await sleep(500);
+    await key('pointerdown');
+    check(await until(`${shown}.endsWith('plays D4')`), 'a key plays one note alone');
+    await key('pointerup');
+    check(await until(`${shown}.includes('silent')`), 'the note ends with the key');
     const oneNote = `[...document.querySelectorAll('.mood')].find((b) => b.textContent === 'One note')`;
     await run(`${oneNote}.click()`);
     check(await until(`${oneNote}.getAttribute('aria-pressed') === 'true'`), 'the one-note mode works');

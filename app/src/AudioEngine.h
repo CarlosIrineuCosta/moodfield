@@ -8,6 +8,7 @@
 #include <moodfield/MasterStage.h>
 #include <moodfield/NoteWeaver.h>
 #include <moodfield/SafetyStage.h>
+#include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
 
 #include "PluginRack.h"
@@ -30,8 +31,16 @@ public:
     void setMuted (bool shouldBeMuted);
     void setSpeed (float newSpeed) noexcept { speed = newSpeed; }
 
-    /** One held note suits a plugin with its own sequencer. */
-    void setOneNote (bool one) noexcept { oneNote = one; }
+    /** What the app plays on the plugins. One held note suits a plugin with its own sequencer. */
+    enum class Notes { chord, one, keysOnly };
+    void setNotes (Notes newNotes) noexcept { noteMode = newNotes; startedByKey = false; }
+
+    /** The keyboard on the screen. A key starts the plugins if they are silent. */
+    void setKey (int note, bool down);
+    void setSpace (float amount) noexcept { space = amount; }
+
+    /** Loads a Surge XT preset, matches its level and plays it. */
+    bool playSurgePreset (const juce::File&, float gainDb);
 
     /** Silences and clears everything that sounds, then leaves the audio on. */
     void panic();
@@ -74,13 +83,18 @@ private:
     Manager manager;
     const bool testMode;
     int xRunsAtStart = 0;
+    bool startedByKey = false; // A new sound then returns to the chord.
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
     // Shared between the threads.
     std::atomic<bool> wantSound { false }, running { false }, silent { true };
     std::atomic<Source> source { Source::tone };
-    std::atomic<int> mood { 0 };
-    std::atomic<bool> oneNote { false }, muted { false }, panicking { false };
+    std::atomic<int> mood { 1 }; // Open is the calmest mood.
+    std::atomic<Notes> noteMode { Notes::chord };
+    std::array<std::atomic<bool>, 128> keys {};
+    std::array<std::atomic<juce::uint64>, 2> sounding {}; // One bit for each note that the plugins hold.
+    std::atomic<float> space { 0.45f }, pluginGain { 1.0f };
+    std::atomic<bool> muted { false }, panicking { false };
     std::atomic<float> speed { 1.0f };
     std::atomic<float> volumeDb { moodfield::MasterStage::startDb };
     std::atomic<float> peak { 0.0f };
@@ -97,8 +111,11 @@ private:
     moodfield::NoteWeaver weaver;
     juce::MidiBuffer notes;
     std::vector<float> unused; // The drone sets the notes for the plugins. Its own sound is not used then.
+    std::array<std::vector<float>, 2> mix;
+    moodfield::SpaceReverb reverb;
+    bool reverbIsEmpty = true;
     bool panicSent = false;
-    const float* const* playPlugins (bool playing, int numSamples) noexcept;
+    bool playPlugins (bool playing, int numSamples) noexcept; // Fills mix.
     moodfield::SafetyStage safety;
     moodfield::MasterStage master;
     juce::int64 lastCallback = 0;

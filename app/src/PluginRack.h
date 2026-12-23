@@ -15,6 +15,9 @@ public:
     /** Returns the problem, or an empty string. The caller must fade out first. */
     juce::String load (Slot, const juce::PluginDescription&);
     void remove (Slot);
+
+    /** Gives a Surge XT preset file to the loaded Surge XT. The caller must fade out first. */
+    bool loadSurgePreset (const juce::File&);
     void openWindow (Slot, juce::Point<int> position);
     bool has (Slot slot) const { return slots[slot].plugin != nullptr; }
     juce::String name (Slot slot) const { return has (slot) ? slots[slot].plugin->getName() : juce::String(); }

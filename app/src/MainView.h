@@ -21,13 +21,15 @@ private:
     void sendState();
     void sendRack (const juce::String& loading = {});
     void loadPlugin (const juce::String& id);
+    void playSound (const juce::String& name);
+    juce::File surgeData() const;
     void timerCallback() override;
 
     AudioEngine& engine;
     MidiMonitor& midi;
     PluginLibrary& library;
     const AppFolders& folders;
-    juce::String error, rackError;
+    juce::String error, rackError, sound;
     bool wasPlaying = false;
     juce::WebBrowserComponent browser;
 };

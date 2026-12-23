@@ -25,6 +25,10 @@ public:
 
         engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"));
         midi = std::make_unique<MidiMonitor>();
+        // A VST3 plugin can need a CLAP file. Let it find the copy in the data folder.
+        if (const auto clap = folders.data.getChildFile ("clap"); clap.isDirectory() && GetEnvironmentVariableW (L"CLAP_PATH", nullptr, 0) == 0)
+            SetEnvironmentVariableW (L"CLAP_PATH", clap.getFullPathName().toWideCharPointer());
+
         library = std::make_unique<PluginLibrary> (folders);
         const auto previous = GetForegroundWindow();
         window = std::make_unique<Window> (*engine, *midi, *library, folders);

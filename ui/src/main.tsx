@@ -28,6 +28,73 @@ function Choice(props: {
   );
 }
 
+const noteName = (note: number) => `${['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'][note % 12]}${Math.floor(note / 12) - 1}`;
+const isBlack = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
+const pianoNotes = Array.from({ length: 49 }, (_, i) => 36 + i); // C2 to C6
+
+function Piano({ meters, instrument }: { meters?: Meters; instrument?: string }) {
+  const [hold, setHold] = useState(false);
+  const [held, setHeld] = useState<number[]>([]);
+  const sounding = meters?.source === 'plugins' && meters.playing ? meters.sounding : [];
+  const playing = meters?.playing ?? false;
+  useEffect(() => { if (!playing) setHeld([]); }, [playing]);
+
+  const release = (note: number) => { if (!hold) send({ name: 'key', note, down: false }); };
+  const press = (note: number) => {
+    const down = !(hold && held.includes(note));
+    if (hold) setHeld(down ? [...held, note] : held.filter((n) => n !== note));
+    send({ name: 'key', note, down });
+  };
+  const toggleHold = () => {
+    held.forEach((note) => send({ name: 'key', note, down: false }));
+    setHeld([]);
+    setHold(!hold);
+  };
+  return (
+    <div className="piano-area">
+      <div className="tools">
+        <p id="sounding" role="status">
+          {!instrument ? 'Choose a sound first.' : sounding.length ? `${instrument} plays ${sounding.map(noteName).join('  ')}` : `${instrument} is silent. Press a key.`}
+        </p>
+        <button className="plain" aria-pressed={hold} onClick={toggleHold}>Hold keys</button>
+      </div>
+      <div className="piano" role="group" aria-label="Keyboard">
+        {pianoNotes.map((note) => (
+          <button key={note} data-note={note} disabled={!instrument} aria-label={noteName(note)}
+            className={`${isBlack(note) ? 'black' : 'white'}${sounding.includes(note) ? ' on' : ''}`}
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); press(note); }}
+            onPointerUp={() => release(note)} onPointerCancel={() => release(note)}>
+            {note % 12 === 0 ? noteName(note) : ''}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SoundPanel({ rack, meters, ready }: { rack?: RackState; meters?: Meters; ready: boolean }) {
+  return (
+    <section className="sounds" aria-label="Sounds">
+      <h2>Sounds</h2>
+      {rack?.sounds.length
+        ? <div className="sound-grid">
+            {rack.sounds.map((sound) => (
+              <button key={sound} className="mood sound" disabled={!ready || !!rack.loading} aria-pressed={rack.sound === sound}
+                onClick={() => send({ name: 'sound', sound })}>{sound}</button>
+            ))}
+          </div>
+        : <p>Install Surge XT, then scan for plugins.</p>}
+      <Piano meters={meters} instrument={rack?.sound || rack?.instrument} />
+      <label className="slider">
+        <span>Space</span>
+        <input id="space" type="range" min={0} max={1} step={0.01} value={meters?.space ?? 0}
+          onChange={(e) => send({ name: 'space', value: Number(e.target.value) })} />
+        <output>{`${Math.round((meters?.space ?? 0) * 100)} %`}</output>
+      </label>
+    </section>
+  );
+}
+
 function RackPanel({ rack }: { rack?: RackState }) {
   return (
     <section className="plugins" aria-label="Layer 1">
@@ -169,7 +236,7 @@ function App() {
   const ready = meters?.running ?? false;
   const hint = !ready ? 'Choose an output first.'
     : meters?.muted ? 'The output is muted. The sound keeps running.'
-    : meters?.oneNote && meters.source === 'plugins' ? 'The plugin holds one low D. Its own sequencer can play on top.'
+    : meters?.notes === 'one' && meters.source === 'plugins' ? 'The plugin holds one low D. Its own sequencer can play on top.'
     : 'The drone is louder than the tone. Moods change one voice at a time.';
   const devices = state.types.flatMap((t) =>
     t.devices.map((d) => ({ value: JSON.stringify([t.name, d]), text: `${t.name}: ${d}` })));
@@ -221,9 +288,9 @@ function App() {
           ))}
         </div>
         <div className="row" role="group" aria-label="Notes for the plugins">
-          {([['Chord', false], ['One note', true]] as const).map(([label, value]) => (
-            <button key={label} className="mood" disabled={!rack?.instrument} aria-pressed={meters?.oneNote === value}
-              onClick={() => send({ name: 'oneNote', value })}>{label}</button>
+          {([['Chord', 'chord'], ['One note', 'one'], ['Only my keys', 'keys']] as const).map(([label, value]) => (
+            <button key={label} className="mood" disabled={!rack?.instrument} aria-pressed={meters?.notes === value}
+              onClick={() => send({ name: 'notes', value })}>{label}</button>
           ))}
         </div>
         <label className="slider">
@@ -234,6 +301,8 @@ function App() {
         </label>
         <p>{hint}</p>
       </section>
+
+      <SoundPanel rack={rack} meters={meters} ready={ready} />
 
       <RackPanel rack={rack} />
 

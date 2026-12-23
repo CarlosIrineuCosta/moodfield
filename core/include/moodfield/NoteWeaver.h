@@ -16,6 +16,10 @@ public:
     /** Call it once for each audio block. The result is valid until the next call. */
     std::span<const Event> update (std::span<const int> notes, int overlapSamples, int numSamples) noexcept;
 
+    /** Adds the keys that a person plays. A shared note sounds until both let go. */
+    std::span<const Event> setKeys (const std::array<bool, 128>& down) noexcept;
+    bool isSounding (int note) const noexcept { return holders[static_cast<std::size_t> (note)] > 0; }
+
     /** Ends every note that sounds. */
     std::span<const Event> releaseAll() noexcept;
 
@@ -25,6 +29,7 @@ private:
     void end (int note) noexcept;
 
     std::array<Voice, maxVoices> voices {};
+    std::array<bool, 128> keys {};
     std::array<int, 128> holders {}; // Two voices can share a note for a moment.
     std::array<Event, 128> events {};
     std::size_t numEvents = 0;

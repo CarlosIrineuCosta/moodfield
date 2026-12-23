@@ -61,6 +61,30 @@ void PluginRack::remove (Slot slot)
         item.plugin.release(); // The audio thread is stuck in the plugin. A leak is safer than a crash.
 }
 
+bool PluginRack::loadSurgePreset (const File& file)
+{
+    // Surge keeps the same data in an .fxp file, after a header of 60 bytes, and in its plugin state.
+    MemoryBlock data, state;
+    if (! has (instrument) || ! file.loadFileAsData (data) || data.getSize() < 64
+        || std::memcmp (static_cast<const char*> (data.getData()) + 16, "cjs3", 4) != 0)
+        return false;
+
+    auto& synth = *slots[instrument].plugin;
+    synth.getStateInformation (state);
+    const auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    auto* component = xml != nullptr ? xml->getChildByName ("IComponent") : nullptr;
+    if (component == nullptr)
+        return false;
+
+    component->deleteAllTextElements();
+    component->addTextElement (MemoryBlock (static_cast<const char*> (data.getData()) + 60, data.getSize() - 60).toBase64Encoding());
+    xml->deleteAllChildElementsWithTagName ("IEditController");
+    state.reset();
+    AudioProcessor::copyXmlToBinary (*xml, state);
+    synth.setStateInformation (state.getData(), (int) state.getSize());
+    return true;
+}
+
 void PluginRack::openWindow (Slot slot, Point<int> position)
 {
     auto& item = slots[slot];

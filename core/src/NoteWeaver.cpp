@@ -1,6 +1,7 @@
 #include <moodfield/NoteWeaver.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace moodfield
 {
@@ -39,6 +40,18 @@ std::span<const NoteWeaver::Event> NoteWeaver::update (std::span<const int> note
     return { events.data(), numEvents };
 }
 
+std::span<const NoteWeaver::Event> NoteWeaver::setKeys (const std::array<bool, 128>& down) noexcept
+{
+    numEvents = 0;
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        if (keys[i] != down[i])
+        {
+            keys[i] = down[i];
+            down[i] ? begin (static_cast<int> (i)) : end (static_cast<int> (i));
+        }
+    return { events.data(), numEvents };
+}
+
 std::span<const NoteWeaver::Event> NoteWeaver::releaseAll() noexcept
 {
     numEvents = 0;
@@ -48,6 +61,9 @@ std::span<const NoteWeaver::Event> NoteWeaver::releaseAll() noexcept
         end (voice.old);
         voice = {};
     }
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        if (std::exchange (keys[i], false))
+            end (static_cast<int> (i));
     return { events.data(), numEvents };
 }
 }

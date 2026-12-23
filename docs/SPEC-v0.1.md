@@ -81,6 +81,19 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 
 **Gate M0:** A UI button starts and stops a quiet test tone through the Scarlett for 10 minutes with no dropout. `core-tests` passes on Windows, and on Linux through CI.
 
+### Order of work after M0
+
+The owner approved this order on 23 December 2026, after the first plugin session. It replaces the order of the items in M1 to M3. The items and gates themselves stay, unless this list changes them.
+
+1. **One good pad.** A shortlist of Surge XT pads, a built-in long reverb, a small keyboard on the screen, and a display of every note that the app sends.
+2. **Knobs that make sense.** Brightness, Movement, Space, Low octave and Level for each sound, on the screen and on the BCR2000.
+3. **Save everything.** Plugins, presets, effects and knobs return after a restart.
+4. **Four tracks.** Each track has an instrument, two or more effects, level, pan, mute and solo. The BCR2000 gets one column for each track.
+5. **Play it.** Pads on a MASCHINE MK1 play chords that fit the mood, with hold. Learn links any plugin parameter to any knob.
+6. **Sequencer mode.** One note with a tempo, for instruments with their own sequencer.
+
+The mood engine of M3 follows step 6. The app keeps its own small mixer. It borrows ideas, but no code, from DAW projects.
+
 ### M1: plugin host
 
 - [x] Scan VST3 plugins in the separate `scanner` process, one file at a time.

@@ -5,6 +5,7 @@
 #include <moodfield/MasterStage.h>
 #include <moodfield/NoteWeaver.h>
 #include <moodfield/SafetyStage.h>
+#include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
 
 #include <algorithm>
@@ -360,6 +361,110 @@ static void droneSpeedChangesTheEvolution()
     CHECK (normal == again); // The same seed repeats the same movement.
 }
 
+static void reverbIsLongAndStable()
+{
+    for (double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        SpaceReverb reverb;
+        reverb.setAmount (1.0f);
+        reverb.prepare (rate);
+        const auto second = static_cast<int> (rate);
+        std::vector<float> left (static_cast<std::size_t> (second)), right (left.size());
+        const auto run = [&] (float level)
+        {
+            for (std::size_t i = 0; i < left.size(); ++i)
+                left[i] = right[i] = level * std::sin (0.04f * static_cast<float> (i));
+            reverb.process (left.data(), right.data(), second);
+            double sum = 0.0;
+            for (auto x : left)
+                sum += static_cast<double> (x) * x;
+            return std::sqrt (sum / second);
+        };
+        double loudest = 0.0;
+        for (int i = 0; i < 20; ++i)
+            loudest = std::max (loudest, run (0.25f));
+        CHECK (loudest > 0.05 && loudest < 0.6);
+        const auto tail = run (0.0f);
+        for (int i = 0; i < 2; ++i)
+            run (0.0f);
+        const auto later = run (0.0f);
+        CHECK (later < tail && later > tail * 0.01); // Still audible after 4 seconds.
+        for (int i = 0; i < 26; ++i)
+            run (0.0f);
+        CHECK (run (0.0f) < 1.0e-4);
+
+        left[5] = std::numeric_limits<float>::quiet_NaN();
+        right[7] = std::numeric_limits<float>::infinity();
+        reverb.process (left.data(), right.data(), second);
+        CHECK (std::isfinite (static_cast<float> (run (0.1f))));
+        reverb.reset();
+        CHECK (run (0.0f) == 0.0);
+    }
+
+    SpaceReverb dry;
+    dry.setAmount (0.0f);
+    dry.prepare (48000.0);
+    std::vector<float> left (480, 0.3f), right (480, -0.2f);
+    dry.process (left.data(), right.data(), 480);
+    CHECK (left[479] == 0.3f && right[479] == -0.2f);
+}
+
+static void keysShareNotesWithTheChord()
+{
+    NoteWeaver weaver;
+    std::array<int, 1> chord { 50 };
+    std::array<bool, 128> keys {};
+    CHECK (weaver.update (chord, 100, 100).size() == 1);
+    keys[50] = keys[55] = true;
+    CHECK (weaver.setKeys (keys).size() == 1); // Note 50 sounds already.
+    CHECK (weaver.isSounding (55));
+    keys[50] = keys[55] = false;
+    const auto events = weaver.setKeys (keys);
+    CHECK (events.size() == 1 && events[0].note == 55 && ! events[0].on);
+    CHECK (weaver.isSounding (50));
+    CHECK (weaver.releaseAll().size() == 1);
+}
+
+static void pluginChordsNeverClash()
+{
+    for (int mood = 0; mood < DronePreview::numMoods; ++mood)
+    {
+        DronePreview drone;
+        drone.setMood (mood);
+        drone.setFirstVoicesOnly (true);
+        drone.setSpeed (8.0f);
+        drone.prepare (48000.0);
+        std::vector<float> left (480), right (480);
+        int clashes = 0;
+        for (int block = 0; block < 100 * 60; ++block)
+        {
+            drone.process (left.data(), right.data(), 480);
+            for (int a = 0; a < DronePreview::numVoices; a += 2)
+                for (int b = a + 2; b < DronePreview::numVoices; b += 2)
+                {
+                    const auto distance = std::abs (drone.voicePitch (a) - drone.voicePitch (b)) % 12;
+                    clashes += distance == 1 || distance == 11;
+                }
+        }
+        CHECK (drone.voicePitch (0) == 12 && drone.voicePitch (2) == 31);
+        std::cout << "mood " << mood << ": " << clashes << " semitone clashes\n";
+        CHECK (mood == 4 || clashes == 0); // Veiled has a flat second on purpose.
+    }
+}
+
+static void pluginChordStartsAtOnce()
+{
+    DronePreview drone;
+    drone.setMood (3);
+    drone.setSpeed (8.0f);
+    drone.prepare (48000.0);
+    std::vector<float> left (48000), right (48000);
+    for (int i = 0; i < 20; ++i)
+        drone.process (left.data(), right.data(), 48000);
+    drone.setFirstVoicesOnly (true);
+    CHECK (drone.voicePitch (0) == 12 && drone.voicePitch (2) == 31 && drone.voicePitch (4) == 39 && drone.voicePitch (6) == 46);
+}
+
 static void pluginNotesMoveOften()
 {
     DronePreview drone;
@@ -447,6 +552,10 @@ int main()
     droneIsSafeAndSmooth();
     droneMovesOnlyVoicesThatDiffer();
     droneSpeedChangesTheEvolution();
+    reverbIsLongAndStable();
+    keysShareNotesWithTheChord();
+    pluginChordsNeverClash();
+    pluginChordStartsAtOnce();
     pluginNotesMoveOften();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";
