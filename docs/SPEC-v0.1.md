@@ -1,0 +1,273 @@
+# Moodfield v0.1: build specification
+
+For: Claude Code. This is a binding spec, not a discussion.
+
+`moodfield` is a working name. Date: 22 December 2026.
+
+## 1. Context and decision
+
+Moodfield is a local Windows instrument for drones, slow loops and morphing textures. The player chooses a mood, not notes. Four layers sound continuously and move between moods at their own speeds. The player controls it with a Behringer BCR2000, the screen or an optional AI driver.
+
+Decisions:
+
+1. The app is a native C++ program built on JUCE 8. JUCE handles audio, MIDI and VST3 hosting.
+2. The screen is a React and Vite app inside the JUCE WebView (WebView2 on Windows).
+3. The app hosts 64-bit VST3 plugins only. VST2, 32-bit plugins and MIDI output are outside v0.1.
+4. VCV Rack is not a dependency. Cardinal or Rack Pro can load as an ordinary VST3 plugin.
+5. The app runs on a **Windows audio machine**, because the ASIO driver, the plugins and the BCR2000 are there.
+6. Platform-neutral code lives in a core library with no JUCE GUI or audio-device dependency. Its tests also run on a Linux **development server**.
+7. The project is open source under AGPL-3.0, which matches the open-source licence of JUCE 8.
+8. The app needs no cloud service or login.
+9. Machine-specific values and AI keys live in `.env`. The repository contains `.env.example` only.
+10. MIDI, the screen and the AI driver are equal control sources. All three send the same control messages.
+
+### Machines and local values
+
+The public GitHub repository is the canonical source. Development happens in a local clone on the audio machine. The development server is optional.
+
+| Role | Purpose | Values in `.env` |
+|---|---|---|
+| Development server | Second clone, core tests on Linux | `MOODFIELD_DEV_HOST`, `MOODFIELD_SOURCE_DIR` |
+| Audio machine | Windows build, plugins, hardware | `MOODFIELD_BUILD_DIR`, audio, MIDI and folder values |
+
+Keep the clone and the build on a local disk. Do not build on a network share.
+
+### Signal path
+
+```text
+Layer 1..4:  VST3 instrument -> insert effect -> level/pan -+-> master bus
+                                                           +-> shared send
+Shared send: VST3 effect (delay or reverb) ----------------> master bus
+Master bus:  safety limiter -> ASIO outputs 1-2
+```
+
+### Repository layout
+
+```text
+core/        mood engine, voice leading, cycles, control bus (C++20, no JUCE GUI)
+core/tests/  unit tests, run on Linux and Windows
+app/         JUCE application: devices, plugin host, recorder, WebView bridge
+scanner/     separate plugin-scan process
+ui/          React + Vite source, built and embedded in the app
+moods/       moods.json
+docs/        this spec, decisions, test reports
+.env.example every supported variable, with no private value
+```
+
+## 2. Implementation checklist
+
+Complete the milestones in order. Do not start a milestone until the previous gate passes. Write the result of each gate to `docs/gates/M<n>.md`. Use the generic machine names.
+
+### M0: toolchain and sound
+
+- [ ] Pin the current stable JUCE 8 tag as a Git submodule. Record the tag in `docs/VERSIONS.md`.
+- [ ] Use CMake. Provide `core-tests` for Linux and Windows, and `moodfield` for Windows.
+- [ ] Add `.env` and `.env.*` to `.gitignore`, with an exception for `.env.example`, before the first commit.
+- [ ] Read `.env` from the working folder, then from the app's user-data folder. Let real environment variables override both.
+- [ ] Add a check to CI and to the pre-commit hook that rejects secrets, private addresses and absolute user paths.
+- [ ] Add a `LICENSE` file (AGPL-3.0), a `README.md` and `THIRD_PARTY.md`.
+- [ ] Open the audio device through ASIO. List the drivers, sample rates and buffer sizes that the driver reports. Do not hard-code them.
+- [ ] Default to 48 kHz and 512 samples if the driver offers them.
+- [ ] Process audio as 32-bit float.
+- [ ] Show a React page in the WebView. Bundle all assets locally, including the Montserrat and Roboto fonts.
+- [ ] Add a master safety stage: replace NaN and infinite samples with silence, then limit the output to -1 dBFS.
+- [ ] Fade in over 50 ms when audio starts and fade out when it stops.
+
+**Gate M0:** A UI button starts and stops a quiet test tone through the Scarlett for 10 minutes with no dropout. `core-tests` passes on Windows, and on Linux through CI.
+
+### M1: plugin host
+
+- [ ] Scan VST3 plugins in the separate `scanner` process, one file at a time.
+- [ ] When a scan crashes or exceeds its time limit, add the file to a skip list and continue. Let the user retry it.
+- [ ] Set the time limit to 20 minutes per file, because a WaveShell file can hold many plugins. Show progress and allow cancellation.
+- [ ] Cache the scan result. Do not rescan at each start.
+- [ ] Create and destroy plugins on the message thread.
+- [ ] Load one instrument and one insert effect into a layer. Open their own editor windows.
+- [ ] Save and restore the session as JSON, including each plugin's state. Autosave every 60 seconds to a separate file.
+- [ ] When a saved plugin is missing, load the rest of the session and mark the slot as missing.
+
+Note and pitch output has two modes per layer:
+
+| Mode | Behaviour | Use |
+|---|---|---|
+| Crossfade | Start the new note, then release the old note after an overlap | Any instrument. Default. Equal temperament only |
+| MPE | One MIDI channel per voice, with pitch bend for glide and tuning | Instruments with MPE enabled |
+
+In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 cents.
+
+**Gate M1:** Surge XT, Valhalla Supermassive and one licensed Waves plugin load, make or process sound, and survive a save and restart. In MPE mode, two held Surge XT voices glide independently. If the Surge XT test fails, repeat it with Vital and record the result.
+
+### M2: control bus and BCR2000
+
+- [ ] Build one control bus in `core/`. A message has a control name, a value from 0 to 1, a ramp time and a source (`midi`, `screen` or `ai`).
+- [ ] If `MOODFIELD_BCR_NOTES_DIR` is set, read the BCR2000 protocol notes there. Treat their hardware behaviour as untested.
+- [ ] Open the MIDI input and output of the BCR2000. Reconnect after the unit is unplugged and plugged in.
+- [ ] Assign controls by MIDI learn. Do not assume factory CC numbers.
+- [ ] Send each parameter's value back to its controller number, so that the LED ring shows it.
+- [ ] Do not send feedback to an encoder within 250 ms of its last movement.
+- [ ] Send all values after connection, session load and scene change.
+- [ ] Do not write presets or SysEx to the BCR2000.
+- [ ] Save the control map in the session and as a separate JSON file.
+
+Default roles, assigned by MIDI learn:
+
+| Controls | Role |
+|---|---|
+| 8 push encoders | Mood, Root, Drift, Tuning, Density, Motion, Space, Master |
+| 4 encoders | Level of layers 1 to 4 |
+| 4 buttons | Hold layers 1 to 4 |
+| 4 buttons | Freeze layers 1 to 4 |
+| 1 button | Record |
+
+**Gate M2:** All 12 encoders control their parameters, and their LED rings follow changes made on the screen. Reconnection works without restarting the app.
+
+### M3: moods and four layers
+
+- [ ] Run four layers with the shared send.
+- [ ] Load moods from `moods/moods.json`. A new mood must not need a code change.
+- [ ] Give each layer a voice count (1 to 4), a register and a drift time.
+
+Initial moods, shown over D. Intervals are semitones above the root.
+
+| Position | Mood | Pitches | Semitones | Pure ratios |
+|---|---|---|---|---|
+| 0 | Luminous | D E F# G# A | 0 2 4 6 7 | 1/1 9/8 5/4 45/32 3/2 |
+| 1 | Open | D E A | 0 2 7 | 1/1 9/8 3/2 |
+| 2 | Suspended | D G A C | 0 5 7 10 | 1/1 4/3 3/2 16/9 |
+| 3 | Shadow | D E F A C | 0 2 3 7 10 | 1/1 9/8 6/5 3/2 9/5 |
+| 4 | Veiled | D Eb G A | 0 1 5 7 | 1/1 16/15 4/3 3/2 |
+
+Voice movement, in pseudo-code:
+
+```text
+on change of mood position, root, density or register:
+  A, B  = moods on either side of the mood position
+  t     = fractional part of the mood position
+  for each layer that is not on hold:
+    ta = pitches for A and tb = pitches for B, inside the layer register
+         (one per active voice, no duplicates unless the pool is too small)
+    match ta to tb with the lowest total movement in semitones
+    order the voices whose pitch differs by movement, smallest first
+    k  = round(t * number of voices that differ)
+    target = tb for the first k voices, ta for the others
+    queue each voice whose target differs from its current pitch
+
+scheduler:
+  move at most 1 voice per layer and 2 voices in total at a time
+  leave voices that already hold their target pitch untouched
+  spread the queued moves over the layer's drift time
+```
+
+- [ ] Hold stops a layer from receiving new targets. Releasing hold queues the current targets.
+- [ ] Tuning runs from pure ratios (0.0) through equal temperament (0.5) to equal temperament with voice detune up to 12 cents (1.0). It applies in MPE mode only. Show it as unavailable for crossfade layers.
+- [ ] Give each layer a repeating modulation cycle. Default lengths are 17, 23, 29 and 37 seconds. All four align again after about 116 hours.
+- [ ] Let the user assign each layer's cycle to its level and to one learned plugin parameter. Motion sets the depth of all four.
+- [ ] Use a seeded random generator, so that a session can repeat its modulation.
+
+Unit tests in `core/tests`:
+
+- [ ] A shared pitch never moves.
+- [ ] No more than 1 voice per layer and 2 voices in total move at once.
+- [ ] Moving the mood position out and back returns the same targets.
+- [ ] Hold keeps every pitch in the layer.
+- [ ] The same seed gives the same modulation.
+
+**Gate M3:** The owner plays four layers for 30 minutes, moves through all five moods from the BCR2000 and hears no click, stuck note or dropout. The owner also judges whether the mood control is musically useful. His judgement decides whether M4 proceeds unchanged.
+
+### M4: recording and freeze
+
+- [ ] Record six stereo files at once: layers 1 to 4, the send return and the master.
+- [ ] Take layer files after level and pan. Take the return after the send effect. Take the master after the limiter.
+- [ ] Write 32-bit float WAV at the session sample rate, with RF64 for files above 4 GB.
+- [ ] Write to disk on a background thread. Never allocate, lock or access a file on the audio thread.
+- [ ] Update the WAV headers at least every 10 seconds, so that a crash leaves readable files.
+- [ ] Start all files on the same sample. Save the session JSON and a log of control events beside them.
+- [ ] Before recording, show the free space and the remaining time. Six stereo files at 48 kHz use about 8.3 GB per hour.
+- [ ] Freeze: capture a layer's output after its insert effect, as a loop of the chosen length with a crossfade at the join. Play the loop and suspend the layer's plugins. Unfreeze restores the live layer.
+- [ ] Show audio load as a percentage, count dropouts, and suggest Freeze when load stays above 70 percent for 5 seconds.
+
+**Gate M4:** A 30-minute recording produces six files of equal length. With the limiter inactive, the four layers plus the return match the master to within -90 dBFS. Killing the app during a recording leaves readable files. Freezing a layer lowers the audio load.
+
+### M5: AI driver
+
+The AI driver plays the instrument by moving controls. It does not generate audio and never runs on the audio thread.
+
+- [ ] Use one HTTP client for any endpoint with an OpenAI-compatible chat API. This covers local model servers and hosted services.
+- [ ] Send the model a short state summary: the current controls, the last gestures, the time since the last change and the player's written intention.
+- [ ] Require a JSON reply with up to 8 gestures. Each gesture has a control name, a target, a start delay and a ramp time. Reject any reply that fails the schema.
+- [ ] Allow the AI to use these controls only: mood, root, drift, density, motion, space, layer levels and hold.
+- [ ] Keep master level, record, freeze, plugin choice and files under player control.
+- [ ] Limit ramps to 2 seconds or longer, so that the AI cannot cause a sudden jump.
+- [ ] When the player moves a control, remove it from the AI for 60 seconds. Show which source holds each control.
+- [ ] Provide one button that stops the AI at once and leaves the sound unchanged.
+- [ ] When the endpoint fails or is slow, keep playing with the current values. Retry with increasing delays.
+- [ ] Enforce `MOODFIELD_AI_MAX_CALLS_PER_HOUR`.
+- [ ] Read the API key in the native process only. Never send it to the WebView or write it to a log, session or error message.
+- [ ] Write AI gestures to the control log, so that a recording shows who moved what.
+
+**Gate M5:** The AI plays for 30 minutes from one written intention with no dropout. The player can take any control back instantly. Disconnecting the endpoint does not affect the sound. A search of the logs, sessions and UI traffic finds no key.
+
+### The v0.1 screen
+
+- [ ] Use a dark field with four light sources, one per layer. Loudness controls brightness.
+- [ ] Draw each layer's cycle as an orbit of a different length.
+- [ ] Draw the five moods as a map, with a marker for the current position.
+- [ ] Show a strip with the 12 encoder values and names, the hold, freeze and record states, and the audio load.
+- [ ] Make every control usable with a mouse, so that the app works without the BCR2000.
+- [ ] Send meter data to the UI at no more than 30 updates per second.
+- [ ] The UI must not affect audio. Closing or reloading the WebView must leave the sound running.
+
+## 3. Decisions for the owner
+
+1. The final name. The repository can be renamed later.
+2. The local values in `.env`, including the recordings folder.
+3. Whether the five moods are musically useful, at gate M3.
+4. Which model drives the instrument first: a local one or a hosted one.
+5. Whether an outside agent should also be able to play the instrument. v0.1 keeps the AI inside the app and opens no network port.
+6. The visual direction after v0.1.
+
+## 4. Blocking questions, resolved
+
+| Question | Answer |
+|---|---|
+| Which plugin format? | VST3, 64-bit |
+| Which audio device? | Focusrite Scarlett 18i6 through its ASIO driver |
+| Stereo mix or separate tracks? | Both, recorded together |
+| Do all layers change together? | No. Each layer drifts at its own speed and can be held |
+| What if the CPU overloads? | Larger buffer first, then Freeze |
+| Offline rendering, as in Cubase? | Later. v0.1 saves the control log that a future renderer needs. Free-running plugin modulation can make a second render differ from the performance |
+| Does the licence allow sharing? | Yes, under AGPL-3.0. Confirm the ASIO SDK terms shipped with the pinned JUCE tag before the first public binary |
+| Is a cloud service needed? | No. A hosted AI model is optional |
+| Where do keys and machine names go? | In `.env`, which Git ignores |
+
+## 5. Unsafe to automate
+
+- **Installing plugins, drivers or Visual Studio on the audio machine.** The owner installs them, because they need his licences and administrator approval.
+- **Remote access to the audio machine.** Do not open or widen a remote route for this project.
+- **AI spending.** The AI driver stays off until the owner enables it and sets the call limit.
+- **Speaker tests.** The owner starts the first test of every new plugin at low volume, because feedback effects can grow suddenly.
+- **Publishing a binary release.** The owner approves it after the licence check.
+- **Committing private or third-party material.** The repository is public. Do not commit `.env`, keys, host names, internal paths, plugins, presets, plugin licence files, recordings or session files.
+
+## 6. Provenance
+
+### Read on 22 December 2026
+
+| Source | Fact used |
+|---|---|
+| Owner's equipment records | The audio machine runs Windows 11 with a 16-core CPU and 64 GB RAM. An earlier BCR2000 software experiment exists and is untested on hardware |
+| Focusrite download and driver pages | Driver 4.143.0 covers first-generation Scarlett units on Windows 10 and 11. The 18i6 no longer has development support |
+| JUCE forum | Out-of-process scanning is the recommended mode. WaveShell scanning failed when the Waves licence was inactive |
+| JUCE repository summary | JUCE 8.x includes ASIO SDK files under GPLv3. The VST3 SDK uses the MIT licence |
+| Owner, design session | Scope, hardware, separate tracks, open source, generic machine names, `.env`, AI driver |
+
+### Assumptions to confirm
+
+- The Scarlett is the first-generation 18i6. Check the label.
+- Driver 4.143.0 works with this unit. If it fails, test 4.102.4.
+- Surge XT receives per-channel pitch bend through the JUCE VST3 host. Gate M1 tests this.
+- The BCR2000 updates its LED ring when it receives the same CC. Gate M2 tests this.
+- The pinned JUCE tag writes RF64 automatically. Test it with a file above 4 GB.
+- Visual Studio C++ build tools may be missing on the audio machine. Check before M0.
+- Another program that uses the BCR2000 and Moodfield cannot open the same MIDI port together. Run one at a time.
+- No repository existed when this spec was written, so it cites no source lines.
