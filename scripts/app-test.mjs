@@ -205,6 +205,9 @@ try {
     for (let i = 0; i < 10; ++i) { level = Math.max(level, await peak()); await sleep(100); }
     console.log(`       plugins: peak ${level} dBFS, load ${await run(`document.querySelectorAll('dd')[2].textContent`)}, dropouts ${await run(`document.querySelector('#dropouts').textContent`)}`);
     if (shot) writeFileSync(shot.replace('.png', '-plugins.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    const oneNote = `[...document.querySelectorAll('.mood')].find((b) => b.textContent === 'One note')`;
+    await run(`${oneNote}.click()`);
+    check(await until(`${oneNote}.getAttribute('aria-pressed') === 'true'`), 'the one-note mode works');
     await run(`document.querySelector('#panic').click()`);
     await sleep(1500);
     await peak();

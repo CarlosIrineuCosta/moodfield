@@ -169,6 +169,7 @@ function App() {
   const ready = meters?.running ?? false;
   const hint = !ready ? 'Choose an output first.'
     : meters?.muted ? 'The output is muted. The sound keeps running.'
+    : meters?.oneNote && meters.source === 'plugins' ? 'The plugin holds one low D. Its own sequencer can play on top.'
     : 'The drone is louder than the tone. Moods change one voice at a time.';
   const devices = state.types.flatMap((t) =>
     t.devices.map((d) => ({ value: JSON.stringify([t.name, d]), text: `${t.name}: ${d}` })));
@@ -217,6 +218,12 @@ function App() {
           {moods.map((mood, index) => (
             <button key={mood} className="mood" disabled={!ready} aria-pressed={meters?.mood === index}
               onClick={() => send({ name: 'mood', index })}>{mood}</button>
+          ))}
+        </div>
+        <div className="row" role="group" aria-label="Notes for the plugins">
+          {([['Chord', false], ['One note', true]] as const).map(([label, value]) => (
+            <button key={label} className="mood" disabled={!rack?.instrument} aria-pressed={meters?.oneNote === value}
+              onClick={() => send({ name: 'oneNote', value })}>{label}</button>
           ))}
         </div>
         <label className="slider">

@@ -113,6 +113,8 @@ void MainView::handleCommand (const var& command)
         engine.stop();
     else if (name == "mute")
         engine.setMuted ((bool) command["value"]);
+    else if (name == "oneNote")
+        engine.setOneNote ((bool) command["value"]);
     else if (name == "speed")
         engine.setSpeed ((float) (double) command["value"]);
     else if (name == "panic")

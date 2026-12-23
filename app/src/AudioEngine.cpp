@@ -195,6 +195,7 @@ var AudioEngine::meters()
     root->setProperty ("playing", wantSound.load());
     root->setProperty ("source", source.load() == Source::drone ? "drone" : source.load() == Source::tone ? "tone" : "plugins");
     root->setProperty ("mood", mood.load());
+    root->setProperty ("oneNote", oneNote.load());
     root->setProperty ("muted", muted.load());
     root->setProperty ("speed", speed.load());
     root->setProperty ("volumeDb", volumeDb.load());
@@ -264,7 +265,7 @@ const float* const* AudioEngine::playPlugins (bool playing, int numSamples) noex
         drone.process (unused.data(), unused.data(), numSamples);
         std::array<int, moodfield::DronePreview::numLayers> pitches {};
         for (int i = 0; i < (int) pitches.size(); ++i) // One voice from each layer. Pitch 0 is D1, note 26.
-            pitches[(size_t) i] = 26 + drone.voicePitch (i * moodfield::DronePreview::voicesPerLayer);
+            pitches[(size_t) i] = i > 0 && oneNote.load() ? -1 : 26 + drone.voicePitch (i * moodfield::DronePreview::voicesPerLayer);
         add (weaver.update (pitches, (int) (rate * 3.0 / jmax (0.25f, speed.load())), numSamples));
     }
     else
@@ -310,6 +311,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     const auto active = source.load();
     drone.setMood (mood.load());
     drone.setSpeed (speed.load());
+    drone.setFirstVoicesOnly (active == Source::plugins);
     const auto* const* played = playPlugins (wanted && active == Source::plugins, numSamples);
     for (int i = 0; i < numSamples; ++i)
     {

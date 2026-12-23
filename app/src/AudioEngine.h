@@ -30,6 +30,9 @@ public:
     void setMuted (bool shouldBeMuted);
     void setSpeed (float newSpeed) noexcept { speed = newSpeed; }
 
+    /** One held note suits a plugin with its own sequencer. */
+    void setOneNote (bool one) noexcept { oneNote = one; }
+
     /** Silences and clears everything that sounds, then leaves the audio on. */
     void panic();
 
@@ -77,7 +80,7 @@ private:
     std::atomic<bool> wantSound { false }, running { false }, silent { true };
     std::atomic<Source> source { Source::tone };
     std::atomic<int> mood { 0 };
-    std::atomic<bool> muted { false }, panicking { false };
+    std::atomic<bool> oneNote { false }, muted { false }, panicking { false };
     std::atomic<float> speed { 1.0f };
     std::atomic<float> volumeDb { moodfield::MasterStage::startDb };
     std::atomic<float> peak { 0.0f };

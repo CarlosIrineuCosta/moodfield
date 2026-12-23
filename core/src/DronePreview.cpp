@@ -125,7 +125,8 @@ void DronePreview::startNextMove() noexcept
     const auto notes = moodIntervals (mood);
     for (int attempt = 0; attempt < 16; ++attempt)
     {
-        const auto index = 1 + random() % (numVoices - 1); // Voice 0 keeps the root.
+        // Voice 0 keeps the root.
+        const auto index = firstVoicesOnly ? voicesPerLayer * (1 + random() % (numLayers - 1)) : 1 + random() % (numVoices - 1);
         const auto target = layerOctave[index / voicesPerLayer] + notes[random() % notes.size()];
         if (std::none_of (voices.begin(), voices.end(), [target] (const Voice& v) { return v.target == target; }))
         {

@@ -360,6 +360,27 @@ static void droneSpeedChangesTheEvolution()
     CHECK (normal == again); // The same seed repeats the same movement.
 }
 
+static void pluginNotesMoveOften()
+{
+    DronePreview drone;
+    drone.setFirstVoicesOnly (true);
+    drone.prepare (48000.0);
+    std::vector<float> left (480), right (480);
+    std::array<int, DronePreview::numVoices> last {};
+    for (int v = 0; v < DronePreview::numVoices; ++v)
+        last[static_cast<std::size_t> (v)] = drone.voicePitch (v);
+    int heard = 0, unheard = 0;
+    for (int block = 0; block < 100 * 60; ++block)
+    {
+        drone.process (left.data(), right.data(), 480);
+        for (int v = 0; v < DronePreview::numVoices; ++v)
+            if (const auto pitch = drone.voicePitch (v); std::exchange (last[static_cast<std::size_t> (v)], pitch) != pitch)
+                ++(v % DronePreview::voicesPerLayer == 0 ? heard : unheard);
+    }
+    std::cout << "plugin note changes in one minute: " << heard << "\n";
+    CHECK (heard >= 8 && unheard == 0);
+}
+
 static void droneMovesOnlyVoicesThatDiffer()
 {
     DronePreview drone;
@@ -426,6 +447,7 @@ int main()
     droneIsSafeAndSmooth();
     droneMovesOnlyVoicesThatDiffer();
     droneSpeedChangesTheEvolution();
+    pluginNotesMoveOften();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";
     return failures == 0 ? 0 : 1;

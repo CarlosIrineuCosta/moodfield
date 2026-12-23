@@ -99,6 +99,8 @@ Note and pitch output has two modes per layer:
 | Crossfade | Start the new note, then release the old note after an overlap | Any instrument. Default. Equal temperament only |
 | MPE | One MIDI channel per voice, with pitch bend for glide and tuning | Instruments with MPE enabled |
 
+For an instrument with its own sequencer, a layer can hold one note instead of a chord. The owner asked for this after trying Waves Flow Motion.
+
 In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 cents.
 
 **Gate M1:** Surge XT, Valhalla Supermassive and one licensed Waves plugin load, make or process sound, and survive a save and restart. In MPE mode, two held Surge XT voices glide independently. If the Surge XT test fails, repeat it with Vital and record the result.
