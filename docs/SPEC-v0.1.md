@@ -40,7 +40,7 @@ Keep the clone and the build on a local disk. Do not build on a network share.
 Layer 1..4:  VST3 instrument -> insert effect -> level/pan -+-> master bus
                                                            +-> shared send
 Shared send: VST3 effect (delay or reverb) ----------------> master bus
-Master bus:  safety limiter -> ASIO outputs 1-2
+Master bus:  safety limiter -> master volume -> Audio Off gate -> ASIO outputs 1-2
 ```
 
 ### Repository layout
@@ -74,6 +74,10 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 - [ ] Show a React page in the WebView. Bundle all assets locally, including the Montserrat and Roboto fonts.
 - [ ] Add a master safety stage: replace NaN and infinite samples with silence, then limit the output to -1 dBFS.
 - [ ] Fade in over 50 ms when audio starts and fade out when it stops.
+- [ ] Always show a master volume, an Audio Off button and a Panic button. The owner added this on 23 December 2026.
+- [ ] Put the master volume after the limiter, so that it also holds down a source that has run away. It can only reduce the level. It starts at -20 dB each time the app starts.
+- [ ] Audio Off silences the output in 5 ms and stays off until the player turns it on. The Escape key does the same.
+- [ ] Panic silences and clears all sources. From M1 it also sends note-off, sustain-off and all-sound-off to every hosted instrument.
 
 **Gate M0:** A UI button starts and stops a quiet test tone through the Scarlett for 10 minutes with no dropout. `core-tests` passes on Windows, and on Linux through CI.
 
@@ -268,7 +272,7 @@ The AI driver plays the instrument by moving controls. It does not generate audi
 - The Scarlett is the first-generation 18i6. Check the label.
 - Driver 4.143.0 works with this unit. If it fails, test 4.102.4.
 - Surge XT receives per-channel pitch bend through the JUCE VST3 host. Gate M1 tests this.
-- The BCR2000 updates its LED ring when it receives the same CC. Gate M2 tests this.
+- The BCR2000 updates its LED ring when it receives the same CC. Verified on 23 December 2026, see `docs/HARDWARE-NOTES.md`.
 - The pinned JUCE tag writes RF64 automatically. Test it with a file above 4 GB.
 - Visual Studio C++ build tools may be missing on the audio machine. Check before M0.
 - Another program that uses the BCR2000 and Moodfield cannot open the same MIDI port together. Run one at a time.

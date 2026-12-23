@@ -1,0 +1,25 @@
+# Hardware notes
+
+Each fact has a source. "Verified" means that the owner and the software confirmed it on the real unit.
+
+## Behringer BCR2000
+
+| Fact | Status |
+|---|---|
+| It works on Windows 11 with the Microsoft class driver. No Behringer driver is needed | Verified, 23 December 2026 |
+| Knobs send Control Change messages to the computer | Verified |
+| The LED ring follows when the computer sends the same CC back on the same channel | Verified on 17 controls |
+| Two programs can open the MIDI input and output at the same time | Verified with two connections from one program |
+| In the preset that was tested, the controls sent CC 81 to 96 and CC 101 on channel 2, with absolute values | Verified. Another preset can differ, so use MIDI learn |
+| Hold EDIT and press STORE to open the global setup menu. Push encoder 1 selects the operating mode. Changes are stored at once | Manual, pages 8 and 17 |
+| Mode U-1 is for USB control without the MIDI ports | Manual, page 8 |
+
+A bad USB adapter can make the unit appear in Windows and open without an error, while no message arrives. Check the cable and the adapter first.
+
+`scripts/bcr-light-test.ps1` repeats the LED test. It sends Control Change messages only.
+
+## Novation Automap and Nocturn
+
+The owner reports that Windows 11 no longer accepts the Automap 4 driver. On the audio machine, Windows shows a failed driver load for the Nocturn. The Automap MIDI port itself is still present.
+
+This does not affect Moodfield. It affects the owner's Lightroom setup. Check it later: find the exact Windows error, the last driver version and an alternative without the driver.

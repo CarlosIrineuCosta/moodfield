@@ -2,7 +2,7 @@
 
 Moodfield is a local Windows instrument for drones and evolving textures. It is built with C++, JUCE 9 and a React screen. It will host VST3 plugins and use a Behringer BCR2000 as its control surface.
 
-Status: milestone M0, toolchain and sound. The app plays a quiet test tone. It does not host plugins yet.
+Status: milestone M0, toolchain and sound. The app plays a quiet test tone. It also has a small drone preview without plugins, and a MIDI input monitor. It does not host plugins yet.
 
 ## Build on Windows
 
@@ -32,6 +32,7 @@ Start the app with `--muted` to run the full audio path without sound.
 ## Documents
 
 - [Specification](docs/SPEC-v0.1.md)
+- [Hardware notes](docs/HARDWARE-NOTES.md)
 - [Versions](docs/VERSIONS.md)
 - [Third-party software](THIRD_PARTY.md)
 - [Plugin candidates](docs/wiki/Plugin-Candidates.md)
