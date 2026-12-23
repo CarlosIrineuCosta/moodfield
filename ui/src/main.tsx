@@ -35,7 +35,8 @@ const pianoNotes = Array.from({ length: 61 }, (_, i) => 24 + i); // C1 to C6
 // The PC keyboard as two piano keyboards. The codes name positions, so any language layout works.
 const pcKeys = new Map<string, number>();
 const addRow = (first: number, codes: string) => codes.split(' ').forEach((code, i) => { if (code !== '-') pcKeys.set(code, first + i); });
-addRow(24, 'KeyZ KeyS KeyX KeyD KeyC KeyV KeyG KeyB KeyH KeyN KeyJ KeyM Comma KeyL Period Semicolon Slash');
+addRow(33, 'KeyA'); // A1, below the first C.
+addRow(36, 'KeyZ KeyS KeyX KeyD KeyC KeyV KeyG KeyB KeyH KeyN KeyJ KeyM Comma KeyL Period Semicolon Slash');
 addRow(48, 'KeyQ Digit2 KeyW Digit3 KeyE KeyR Digit5 KeyT Digit6 KeyY Digit7 KeyU KeyI Digit9 KeyO Digit0 KeyP BracketLeft Equal BracketRight');
 
 function Piano({ meters, instrument }: { meters?: Meters; instrument?: string }) {
@@ -70,13 +71,13 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
       e.preventDefault();
       if (e.repeat || pressed.has(e.code) || !live.current.ready) return;
       const note = base + 12 * live.current.octave;
+      const shared = [...pressed.values()].includes(note); // The two rows overlap.
       pressed.set(e.code, note);
-      live.current.press(note);
+      if (!shared) live.current.press(note);
     };
     const letGo = (code: string) => {
       const note = pressed.get(code);
       pressed.delete(code);
-      // Two PC keys can share a note after an octave change.
       if (note !== undefined && ![...pressed.values()].includes(note)) live.current.release(note);
     };
     const onUp = (e: KeyboardEvent) => letGo(e.code);
@@ -119,7 +120,7 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
           </button>
         ))}
       </div>
-      <p className="keys-hint">{`PC keyboard: Z plays ${noteName(24 + 12 * octave)}, Q plays ${noteName(48 + 12 * octave)}. Page Up and Page Down change the octave. Esc mutes.`}</p>
+      <p className="keys-hint">{`PC keyboard: Z plays ${noteName(36 + 12 * octave)}, Q plays ${noteName(48 + 12 * octave)}. Page Up and Page Down change the octave. Esc mutes.`}</p>
     </div>
   );
 }
@@ -137,12 +138,14 @@ function SoundPanel({ rack, meters, ready }: { rack?: RackState; meters?: Meters
           </div>
         : <p>Install Surge XT, then scan for plugins.</p>}
       <Piano meters={meters} instrument={rack?.sound || rack?.instrument} />
-      <label className="slider">
-        <span>Space</span>
-        <input id="space" type="range" min={0} max={1} step={0.01} value={meters?.space ?? 0}
-          onChange={(e) => send({ name: 'space', value: Number(e.target.value) })} />
-        <output>{`${Math.round((meters?.space ?? 0) * 100)} %`}</output>
-      </label>
+      {(['movement', 'brightness', 'space'] as const).map((name) => (
+        <label key={name} className="slider">
+          <span>{name[0].toUpperCase() + name.slice(1)}</span>
+          <input id={name} type="range" min={0} max={1} step={0.01} value={meters?.[name] ?? 0}
+            onChange={(e) => send({ name, value: Number(e.target.value) })} />
+          <output>{`${Math.round((meters?.[name] ?? 0) * 100)} %`}</output>
+        </label>
+      ))}
     </section>
   );
 }
@@ -289,6 +292,8 @@ function App() {
   const hint = !ready ? 'Choose an output first.'
     : meters?.muted ? 'The output is muted. The sound keeps running.'
     : meters?.notes === 'one' && meters.source === 'plugins' ? 'The plugin holds one low D. Its own sequencer can play on top.'
+    : meters?.notes === 'keys' && meters.source === 'plugins' ? 'Only your keys play. Press Chord to add the chords.'
+    : meters?.source === 'plugins' ? 'The chord changes by itself. Speed sets how often. Your keys play on top.'
     : 'The drone is louder than the tone. Moods change one voice at a time.';
   const devices = state.types.flatMap((t) =>
     t.devices.map((d) => ({ value: JSON.stringify([t.name, d]), text: `${t.name}: ${d}` })));
@@ -344,6 +349,8 @@ function App() {
             <button key={label} className="mood" disabled={!rack?.instrument} aria-pressed={meters?.notes === value}
               onClick={() => send({ name: 'notes', value })}>{label}</button>
           ))}
+          <button id="next-chord" className="plain" disabled={!playing || meters?.source !== 'plugins' || meters.notes !== 'chord'}
+            onClick={() => send({ name: 'nextChord' })}>Next chord</button>
         </div>
         <label className="slider">
           <span>Speed</span>

@@ -153,11 +153,13 @@ Initial moods, shown over D. Intervals are semitones above the root.
 
 | Position | Mood | Pitches | Semitones | Pure ratios |
 |---|---|---|---|---|
-| 0 | Luminous | D E F# G# A | 0 2 4 6 7 | 1/1 9/8 5/4 45/32 3/2 |
-| 1 | Open | D E A | 0 2 7 | 1/1 9/8 3/2 |
-| 2 | Suspended | D G A C | 0 5 7 10 | 1/1 4/3 3/2 16/9 |
-| 3 | Shadow | D E F A C | 0 2 3 7 10 | 1/1 9/8 6/5 3/2 9/5 |
-| 4 | Veiled | D Eb G A | 0 1 5 7 | 1/1 16/15 4/3 3/2 |
+| 0 | Luminous | D E F# A B | 0 2 4 7 9 | 1/1 9/8 5/4 3/2 5/3 |
+| 1 | Open | D E G A B | 0 2 5 7 9 | 1/1 9/8 4/3 3/2 5/3 |
+| 2 | Suspended | D E G A C | 0 2 5 7 10 | 1/1 9/8 4/3 3/2 16/9 |
+| 3 | Shadow | D F G A C | 0 3 5 7 10 | 1/1 6/5 4/3 3/2 9/5 |
+| 4 | Veiled | D F G Bb C | 0 3 5 8 10 | 1/1 6/5 4/3 8/5 9/5 |
+
+No mood contains a minor second. The owner rejected that interval on 23 December 2026. Each mood also has four chords with a moving bass. The chord changes every 24 seconds at normal speed, one voice at a time.
 
 Voice movement, in pseudo-code:
 

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <utility>
 #include <numbers>
 #include <span>
 
@@ -13,11 +12,11 @@ static constexpr std::array layerOctave { 12, 24, 36, 36 };
 
 static std::span<const int> moodIntervals (int mood) noexcept
 {
-    static constexpr std::array luminous { 0, 2, 4, 6, 7 };
-    static constexpr std::array open { 0, 2, 7 };
-    static constexpr std::array suspended { 0, 5, 7, 10 };
-    static constexpr std::array shadow { 0, 2, 3, 7, 10 };
-    static constexpr std::array veiled { 0, 1, 5, 7 };
+    static constexpr std::array luminous { 0, 2, 4, 7, 9 };
+    static constexpr std::array open { 0, 2, 5, 7, 9 };
+    static constexpr std::array suspended { 0, 2, 5, 7, 10 };
+    static constexpr std::array shadow { 0, 3, 5, 7, 10 };
+    static constexpr std::array veiled { 0, 3, 5, 8, 10 };
     switch (mood)
     {
         case 1:  return open;
@@ -126,18 +125,9 @@ void DronePreview::startNextMove() noexcept
     const auto notes = moodIntervals (mood);
     for (int attempt = 0; attempt < 16; ++attempt)
     {
-        // Voice 0 keeps the root. A plugin chord also keeps its fifth.
-        const auto index = firstVoicesOnly ? voicesPerLayer * (2 + random() % (numLayers - 2)) : 1 + random() % (numVoices - 1);
+        const auto index = 1 + random() % (numVoices - 1); // Voice 0 keeps the root.
         const auto target = layerOctave[index / voicesPerLayer] + notes[random() % notes.size()];
-        const auto clashes = [this, target, index] (const Voice& v)
-        {
-            if (v.target == target)
-                return true;
-            const auto other = static_cast<std::size_t> (&v - voices.data());
-            const auto distance = std::abs (v.target - target) % 12;
-            return firstVoicesOnly && other != index && other % voicesPerLayer == 0 && (distance == 1 || distance == 11);
-        };
-        if (std::none_of (voices.begin(), voices.end(), clashes))
+        if (std::none_of (voices.begin(), voices.end(), [target] (const Voice& v) { return v.target == target; }))
         {
             voices[index].target = target;
             voices[index].leaving = true;
@@ -146,37 +136,8 @@ void DronePreview::startNextMove() noexcept
     }
 }
 
-void DronePreview::setFirstVoicesOnly (bool only) noexcept
-{
-    if (std::exchange (firstVoicesOnly, only) == only)
-        return;
-
-    // The caller changes this in silence, so the new chord can start at once.
-    chooseTargets();
-    for (auto& voice : voices)
-    {
-        voice.leaving = false;
-        voice.gain = 0.0f;
-        setPitch (voice, voice.target);
-    }
-}
-
 void DronePreview::chooseTargets() noexcept
 {
-    if (firstVoicesOnly)
-    {
-        // Root, fifth, and two notes that give the mood its colour.
-        constexpr std::array<std::array<int, numLayers>, numMoods> chords { {
-            { 12, 31, 40, 38 }, { 12, 31, 38, 36 }, { 12, 31, 41, 46 }, { 12, 31, 39, 46 }, { 12, 31, 41, 37 } } };
-        for (std::size_t layer = 0; layer < numLayers; ++layer)
-        {
-            const auto target = chords[static_cast<std::size_t> (mood)][layer];
-            voices[layer * voicesPerLayer].target = target;
-            voices[layer * voicesPerLayer + 1].target = target + 12; // Not heard. It must differ from all others.
-        }
-        return;
-    }
-
     const auto notes = moodIntervals (mood);
     const auto size = static_cast<int> (notes.size());
 

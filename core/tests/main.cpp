@@ -1,4 +1,5 @@
 #include <moodfield/AudioChoice.h>
+#include <moodfield/ChordWalk.h>
 #include <moodfield/DronePreview.h>
 #include <moodfield/EnvConfig.h>
 #include <moodfield/Fade.h>
@@ -7,6 +8,7 @@
 #include <moodfield/SafetyStage.h>
 #include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
+#include <moodfield/ToneMotion.h>
 
 #include <algorithm>
 #include <array>
@@ -425,65 +427,100 @@ static void keysShareNotesWithTheChord()
     CHECK (weaver.releaseAll().size() == 1);
 }
 
-static void pluginChordsNeverClash()
+static void chordsMoveInEveryMoodAndNeverClash()
 {
-    for (int mood = 0; mood < DronePreview::numMoods; ++mood)
+    for (int mood = 0; mood < ChordWalk::numMoods; ++mood)
     {
-        DronePreview drone;
-        drone.setMood (mood);
-        drone.setFirstVoicesOnly (true);
-        drone.setSpeed (8.0f);
-        drone.prepare (48000.0);
-        std::vector<float> left (480), right (480);
-        int clashes = 0;
-        for (int block = 0; block < 100 * 60; ++block)
+        ChordWalk walk;
+        walk.setMood (mood);
+        walk.prepare (48000.0);
+        auto last = walk.notes();
+        int changes = 0, bassChanges = 0, clashes = 0, doubles = 0, mostAtOnce = 0, outside = 0;
+        double still = 0.0, longestStill = 0.0;
+        for (int block = 0; block < 100 * 600; ++block) // Ten minutes.
         {
-            drone.process (left.data(), right.data(), 480);
-            for (int a = 0; a < DronePreview::numVoices; a += 2)
-                for (int b = a + 2; b < DronePreview::numVoices; b += 2)
+            walk.process (480);
+            const auto now = walk.notes();
+            int moved = 0;
+            for (std::size_t a = 0; a < now.size(); ++a)
+            {
+                moved += now[a] != last[a];
+                outside += now[a] < 33 || now[a] > 72;
+                for (std::size_t b = a + 1; b < now.size(); ++b)
                 {
-                    const auto distance = std::abs (drone.voicePitch (a) - drone.voicePitch (b)) % 12;
+                    const auto distance = std::abs (now[a] - now[b]) % 12;
                     clashes += distance == 1 || distance == 11;
+                    doubles += now[a] == now[b];
                 }
+            }
+            changes += moved;
+            bassChanges += now[0] != last[0];
+            mostAtOnce = std::max (mostAtOnce, moved);
+            still = moved > 0 ? 0.0 : still + 0.01;
+            longestStill = std::max (longestStill, still);
+            last = now;
         }
-        CHECK (drone.voicePitch (0) == 12 && drone.voicePitch (2) == 31);
-        std::cout << "mood " << mood << ": " << clashes << " semitone clashes\n";
-        CHECK (mood == 4 || clashes == 0); // Veiled has a flat second on purpose.
+        std::cout << "chords of mood " << mood << " in ten minutes: " << changes << " note changes, " << bassChanges
+                  << " bass changes, longest wait " << longestStill << " s, " << doubles << " doubled blocks\n";
+        CHECK (clashes == 0);
+        CHECK (outside == 0);
+        CHECK (changes > 60 && bassChanges >= 15);
+        CHECK (longestStill < 16.0);
+        CHECK (mostAtOnce == 1);
     }
+
+    ChordWalk walk;
+    walk.prepare (48000.0);
+    const auto start = walk.notes();
+    walk.nextChord();
+    walk.process (96000);
+    CHECK (walk.notes()[0] != start[0]);
 }
 
-static void pluginChordStartsAtOnce()
+static void toneMotionMovesAndStaysSafe()
 {
-    DronePreview drone;
-    drone.setMood (3);
-    drone.setSpeed (8.0f);
-    drone.prepare (48000.0);
-    std::vector<float> left (48000), right (48000);
-    for (int i = 0; i < 20; ++i)
-        drone.process (left.data(), right.data(), 48000);
-    drone.setFirstVoicesOnly (true);
-    CHECK (drone.voicePitch (0) == 12 && drone.voicePitch (2) == 31 && drone.voicePitch (4) == 39 && drone.voicePitch (6) == 46);
-}
-
-static void pluginNotesMoveOften()
-{
-    DronePreview drone;
-    drone.setFirstVoicesOnly (true);
-    drone.prepare (48000.0);
-    std::vector<float> left (480), right (480);
-    std::array<int, DronePreview::numVoices> last {};
-    for (int v = 0; v < DronePreview::numVoices; ++v)
-        last[static_cast<std::size_t> (v)] = drone.voicePitch (v);
-    int heard = 0, unheard = 0;
-    for (int block = 0; block < 100 * 60; ++block)
+    for (double rate : { 44100.0, 48000.0, 96000.0 })
     {
-        drone.process (left.data(), right.data(), 480);
-        for (int v = 0; v < DronePreview::numVoices; ++v)
-            if (const auto pitch = drone.voicePitch (v); std::exchange (last[static_cast<std::size_t> (v)], pitch) != pitch)
-                ++(v % DronePreview::voicesPerLayer == 0 ? heard : unheard);
+        // Returns the quietest and the loudest second, left and right together.
+        const auto run = [rate] (float brightness, float movement, float step)
+        {
+            ToneMotion motion;
+            motion.setBrightness (brightness);
+            motion.setMovement (movement);
+            motion.prepare (rate);
+            const auto second = static_cast<int> (rate);
+            std::vector<float> left (static_cast<std::size_t> (second)), right (left.size());
+            double low = 1.0e9, high = 0.0;
+            float phase = 0.0f;
+            for (int s = 0; s < 40; ++s)
+            {
+                for (std::size_t i = 0; i < left.size(); ++i)
+                {
+                    left[i] = right[i] = 0.25f * std::sin (phase);
+                    phase = std::fmod (phase + step / static_cast<float> (rate), 6.2831853f);
+                }
+                motion.process (left.data(), right.data(), second);
+                double sum = 0.0;
+                for (std::size_t i = 0; i < left.size(); ++i)
+                    sum += static_cast<double> (left[i]) * left[i] + static_cast<double> (right[i]) * right[i];
+                low = std::min (low, std::sqrt (sum / second));
+                high = std::max (high, std::sqrt (sum / second));
+            }
+            return std::pair { low, high };
+        };
+        constexpr float bass = 1000.0f, treble = 40000.0f; // Radians per second: 160 Hz and 6.4 kHz.
+        const auto still = run (0.75f, 0.0f, bass), moving = run (0.75f, 1.0f, bass);
+        CHECK (still.second - still.first < 0.01 && still.first > 0.22);   // No movement leaves a low note alone.
+        CHECK (moving.second > moving.first * 1.3 && moving.second < 0.3); // It moves and never gets louder.
+        CHECK (run (0.2f, 0.0f, treble).second < run (1.0f, 0.0f, treble).first * 0.1);
+
+        ToneMotion motion;
+        motion.prepare (rate);
+        std::vector<float> left (1000, 1.0e20f), right (1000, std::numeric_limits<float>::quiet_NaN());
+        motion.process (left.data(), right.data(), 1000);
+        CHECK (std::all_of (left.begin(), left.end(), [] (float x) { return std::isfinite (x); }));
+        CHECK (std::all_of (right.begin(), right.end(), [] (float x) { return std::isfinite (x); }));
     }
-    std::cout << "plugin note changes in one minute: " << heard << "\n";
-    CHECK (heard >= 8 && unheard == 0);
 }
 
 static void droneMovesOnlyVoicesThatDiffer()
@@ -514,7 +551,7 @@ static void droneMovesOnlyVoicesThatDiffer()
     // The voices wander, but only between notes of the mood. The root stays.
     CHECK (now[0] == 12);
     for (auto pitch : now)
-        CHECK (pitch % 12 == 0 || pitch % 12 == 2 || pitch % 12 == 3 || pitch % 12 == 7 || pitch % 12 == 10);
+        CHECK (pitch % 12 == 0 || pitch % 12 == 3 || pitch % 12 == 5 || pitch % 12 == 7 || pitch % 12 == 10);
 }
 
 static void envOrderIsCorrect()
@@ -554,9 +591,8 @@ int main()
     droneSpeedChangesTheEvolution();
     reverbIsLongAndStable();
     keysShareNotesWithTheChord();
-    pluginChordsNeverClash();
-    pluginChordStartsAtOnce();
-    pluginNotesMoveOften();
+    chordsMoveInEveryMoodAndNeverClash();
+    toneMotionMovesAndStaysSafe();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";
     return failures == 0 ? 0 : 1;

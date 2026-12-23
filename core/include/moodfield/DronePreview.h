@@ -25,10 +25,6 @@ public:
 
     /** 1 is normal. It scales the cycles, the fades and the note changes. */
     void setSpeed (float newSpeed) noexcept;
-    /** Plugins play only the first voice of each layer. The
-        chord is open: root, fifth and two colours. Only the colours wander, and no two notes are a semitone apart.
-        Change it only while this drone is silent. */
-    void setFirstVoicesOnly (bool only) noexcept;
     void process (float* left, float* right, int numSamples) noexcept;
 
     /** The pitch of a voice in semitones above the lowest D. Tests use it. */
@@ -63,7 +59,6 @@ private:
     float gainStep = 0.0f;
     float speed = 1.0f;
     std::uint32_t seed = 1;
-    bool firstVoicesOnly = false;
     std::array<float, tableSize + 1> soft {}, bright {};
     std::array<Voice, numVoices> voices {};
     std::array<float, numLayers> cycle {}, cycleStep {};

@@ -3,6 +3,7 @@
 #include <atomic>
 
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <moodfield/ChordWalk.h>
 #include <moodfield/DronePreview.h>
 #include <moodfield/Fade.h>
 #include <moodfield/MasterStage.h>
@@ -10,6 +11,7 @@
 #include <moodfield/SafetyStage.h>
 #include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
+#include <moodfield/ToneMotion.h>
 
 #include "PluginRack.h"
 
@@ -37,7 +39,10 @@ public:
 
     /** The keyboard on the screen. A key starts the plugins if they are silent. */
     void setKey (int note, bool down);
+    void nextChord() noexcept { chordWanted = true; }
     void setSpace (float amount) noexcept { space = amount; }
+    void setBrightness (float amount) noexcept { brightness = amount; }
+    void setMovement (float amount) noexcept { movement = amount; }
 
     /** Loads a Surge XT preset, matches its level and plays it. */
     bool playSurgePreset (const juce::File&, float gainDb);
@@ -74,6 +79,7 @@ private:
     void audioDeviceStopped() override;
     void audioDeviceError (const juce::String&) override;
 
+    void startSource (Source);
     void fadeOutAndWait();
     int driverXRuns();
     int dropouts();
@@ -83,7 +89,7 @@ private:
     Manager manager;
     const bool testMode;
     int xRunsAtStart = 0;
-    bool startedByKey = false; // A new sound then returns to the chord.
+    bool startedByKey = false; // The next start then returns to the chord.
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
     // Shared between the threads.
@@ -93,7 +99,8 @@ private:
     std::atomic<Notes> noteMode { Notes::chord };
     std::array<std::atomic<bool>, 128> keys {};
     std::array<std::atomic<juce::uint64>, 2> sounding {}; // One bit for each note that the plugins hold.
-    std::atomic<float> space { 0.45f }, pluginGain { 1.0f };
+    std::atomic<float> space { 0.45f }, brightness { 0.75f }, movement { 0.4f }, pluginGain { 1.0f };
+    std::atomic<bool> chordWanted { false };
     std::atomic<bool> muted { false }, panicking { false };
     std::atomic<float> speed { 1.0f };
     std::atomic<float> volumeDb { moodfield::MasterStage::startDb };
@@ -110,10 +117,11 @@ private:
     moodfield::DronePreview drone;
     moodfield::NoteWeaver weaver;
     juce::MidiBuffer notes;
-    std::vector<float> unused; // The drone sets the notes for the plugins. Its own sound is not used then.
+    moodfield::ChordWalk chords;
+    moodfield::ToneMotion motion;
     std::array<std::vector<float>, 2> mix;
     moodfield::SpaceReverb reverb;
-    bool reverbIsEmpty = true;
+    bool tailIsEmpty = true;
     bool panicSent = false;
     bool playPlugins (bool playing, int numSamples) noexcept; // Fills mix.
     moodfield::SafetyStage safety;

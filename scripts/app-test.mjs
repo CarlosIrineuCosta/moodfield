@@ -1,14 +1,29 @@
 // Drives the real app through its screen in test mode. No sound reaches the output.
-// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png]
+// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|plugins]
+// Without a part it runs both. They run together, except on an ASIO device, which only one app can use.
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const [device, seconds = '20', shot] = process.argv.slice(2);
+const [device, seconds = '20', shot = '', part] = process.argv.slice(2);
 if (!device) throw new Error('Name an output device');
+if (!part) {
+  const start = async (name) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), device, seconds, shot, name]);
+    let text = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (piece) => { text += piece; });
+    const [code] = await once(child, 'close');
+    console.log(`== ${name} ==\n${text.trim()}`);
+    return code;
+  };
+  const codes = /asio/i.test(device) ? [await start('basics'), await start('plugins')] : await Promise.all(['basics', 'plugins'].map(start));
+  process.exit(codes.some((code) => code !== 0) ? 1 : 0);
+}
+const basics = part === 'basics';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const data = join(root, '.cache', 'app-test');
+const data = join(root, '.cache', `app-test-${part}`);
 rmSync(data, { recursive: true, force: true });
 mkdirSync(data, { recursive: true });
 // Open the test window where the player keeps the app.
@@ -22,13 +37,13 @@ for (const name of ['moodfield-test-crash', 'moodfield-test-hang', 'not-a-plugin
 const installed = join(process.env.CommonProgramFiles, 'VST3');
 const real = ['Surge XT', 'Surge XT Effects'].map((name) => join(installed, 'Surge Synth Team', `${name}.vst3`)).filter((file) => existsSync(file));
 
-const port = 9333;
+const port = basics ? 9333 : 9334;
 const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi'], {
   cwd: data,
   env: {
     ...process.env,
     MOODFIELD_DATA_DIR: data,
-    MOODFIELD_VST3_DIRS: [fakes, ...real].join(';'),
+    MOODFIELD_VST3_DIRS: (basics ? [fakes, ...real] : real).join(';'),
     MOODFIELD_SCAN_LIMIT_SECONDS: '15',
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
@@ -98,10 +113,12 @@ try {
   check(await until(`!${button}.disabled`, 8000), 'the device opens');
   console.log(`       format: ${await run(`[...document.querySelectorAll('select')].slice(1).map((s) => s.selectedOptions[0]?.text).join(', ')`)}`);
 
+  let level = -Infinity;
+  if (basics) {
   await run(`${button}.click()`);
   check(await until(`${button}.textContent.startsWith('Stop')`), 'the button starts the tone');
   await sleep(1000);
-  let level = await peak();
+  level = await peak();
   check(Math.abs(level + 56) < 0.5, `the volume starts at -20 dB (peak ${level} dBFS)`);
   await setVolume(0);
   await sleep(500);
@@ -185,12 +202,18 @@ try {
   check((await run(`document.querySelector('#scan-status').textContent`)).startsWith(`${real.length} `), 'a second scan forgets no plugin');
   check(readFileSync(join(data, 'plugins.xml'), 'utf8').includes('SKIPPED'), 'the plugin list is saved');
   check((await run(`document.querySelector('#dropouts').textContent`)) === '0', 'no dropout during the scan');
-
-  if (real.length === 2) {
+  } else if (real.length === 2) {
+    await setVolume(-10);
+  await run(`(() => {
+    const slider = document.querySelector('#speed');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, 3);
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+    await run(`document.querySelector('#scan').click()`);
+    check(await until(`document.querySelector('#scan-status').textContent.startsWith('2 ')`, 60000), 'the scan finds both plugins');
     const plugins = `document.querySelector('#plugins')`;
     const load = (name) => run(`document.querySelector('[aria-label="Load ${name}"]').click()`);
     check(await run(`${plugins}.disabled`), 'the plugins cannot start before an instrument is loaded');
-    await run(`${drone}.click()`);
     await run(`document.querySelector('.sound').click()`);
     check(await until(`document.querySelector('#slot-instrument').textContent === 'Surge XT'`, 30000), 'a sound loads its synth');
     check(await until(`${plugins}.textContent.startsWith('Stop')`), 'the sound plays at once');
@@ -202,11 +225,28 @@ try {
     await sleep(4000);
     await run(`${plugins}.click()`);
     level = -Infinity;
-    for (let i = 0; i < 200 && level < -60; ++i) { await sleep(100); level = Math.max(level, await peak()); }
+    for (let i = 0; i < 200 && level <= -60; ++i) { await sleep(100); level = Math.max(level, await peak()); }
     check(level > -60, `the plugins make sound (${level} dBFS)`);
     const shown = `document.querySelector('#sounding').textContent`;
-    check((await run(shown)).includes('D2') && (await run(shown)).includes('A3'), `the screen shows the notes (${await run(shown)})`);
-    await sleep(8000);
+    const names12 = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+    const chordNotes = async () => ((await run(shown)).split(' plays ')[1] ?? '').split(/\s+/).filter(Boolean);
+    const moodButton = (i) => `document.querySelectorAll('.mood')[${i}]`;
+    for (let mood = 0; mood < 5; ++mood) {
+      const name = await run(`${moodButton(mood)}.textContent`);
+      await run(`${moodButton(mood)}.click()`);
+      await sleep(1500);
+      const seen = new Set();
+      let fewest = 99, clash = false;
+      for (let i = 0; i < 25; ++i) {
+        const now = await chordNotes();
+        fewest = Math.min(fewest, now.length);
+        seen.add(now.join(' '));
+        const classes = now.map((n) => names12.indexOf(n.replace(/-?\d+$/, '')));
+        clash ||= classes.some((a) => classes.includes((a + 1) % 12));
+        await sleep(200);
+      }
+      check(fewest >= 3 && seen.size >= 3 && !clash, `${name} plays moving chords without a minor second (${seen.size} chords, ${fewest} notes or more)`);
+    }
     for (let i = 0; i < 10; ++i) { level = Math.max(level, await peak()); await sleep(100); }
     console.log(`       plugins: peak ${level} dBFS, load ${await run(`document.querySelectorAll('dd')[2].textContent`)}, dropouts ${await run(`document.querySelector('#dropouts').textContent`)}`);
     if (shot) writeFileSync(shot.replace('.png', '-plugins.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
@@ -219,6 +259,10 @@ try {
       for (let n = 0; n < 5; ++n) { level = Math.max(level, await peak()); await sleep(100); }
       check(level > -45 && level < -8, `${name} sounds at a safe level (${level} dBFS)`);
     }
+    for (const name of ['movement', 'brightness']) {
+      await run(`(() => { const s = document.querySelector('#${name}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, 0.9); s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      check(await until(`document.querySelector('#${name}').parentElement.querySelector('output').textContent === '90 %'`), `the ${name} control works`);
+    }
     const key = (type) => run(`(() => { const k = document.querySelector('[data-note="62"]'); k.setPointerCapture = () => {}; k.dispatchEvent(new PointerEvent('${type}', { bubbles: true, pointerId: 1 })); })()`);
     await run(`${plugins}.click()`);
     await sleep(500);
@@ -227,12 +271,26 @@ try {
     await key('pointerup');
     check(await until(`${shown}.includes('silent')`), 'the note ends with the key');
     const pc = async (type, code) => { await call('Input.dispatchKeyEvent', { type, code, key: code.slice(-1).toLowerCase() }); };
-    for (const [code, name] of [['KeyQ', 'C3'], ['Digit2', 'C#3'], ['KeyZ', 'C1'], ['KeyS', 'C#1'], ['BracketRight', 'G4'], ['Slash', 'E2']]) {
+    for (const [code, name] of [['KeyQ', 'C3'], ['Digit2', 'C#3'], ['KeyZ', 'C2'], ['KeyS', 'C#2'], ['KeyA', 'A1'], ['BracketRight', 'G4'], ['Slash', 'E3']]) {
       await pc('keyDown', code);
       check(await until(`${shown}.endsWith('plays ${name}')`), `the PC key ${code} plays ${name}`);
       await pc('keyUp', code);
       await until(`${shown}.includes('silent')`);
     }
+    await pc('keyDown', 'KeyQ');
+    await pc('keyDown', 'Comma');
+    await pc('keyUp', 'KeyQ');
+    await sleep(400);
+    check((await run(shown)).endsWith('plays C3'), 'two keys share C3 until both are up');
+    await pc('keyUp', 'Comma');
+    await until(`${shown}.includes('silent')`);
+    await run(`${plugins}.click()`);
+    await sleep(500);
+    await run(`${plugins}.click()`);
+    await sleep(1500);
+    check((await chordNotes()).length >= 4, 'Start plays the chord again after a key started the sound');
+    await run(`${plugins}.click()`);
+    await sleep(800);
     await pc('keyDown', 'KeyQ');
     await pc('keyDown', 'PageUp');
     await until(`document.querySelector('#octave').textContent === '+1'`);
@@ -245,6 +303,12 @@ try {
     const oneNote = `[...document.querySelectorAll('.mood')].find((b) => b.textContent === 'One note')`;
     await run(`${oneNote}.click()`);
     check(await until(`${oneNote}.getAttribute('aria-pressed') === 'true'`), 'the one-note mode works');
+    await run(`document.querySelector('.sound').click()`);
+    await sleep(2500);
+    check((await chordNotes()).length >= 4, 'a sound leaves the one-note mode and plays the chord');
+    const before = (await chordNotes())[0];
+    await run(`document.querySelector('#next-chord').click()`);
+    check(await until(`${shown}.split(' plays ')[1]?.trim().split(/\\s+/)[0] !== '${before}'`), 'Next chord moves the bass');
     await run(`document.querySelector('#panic').click()`);
     await sleep(1500);
     await peak();

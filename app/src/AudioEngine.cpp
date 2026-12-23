@@ -84,6 +84,13 @@ String AudioEngine::open (const String& type, const String& device, double sampl
 
 void AudioEngine::start (Source newSource)
 {
+    if (newSource == Source::plugins && startedByKey)
+        setNotes (Notes::chord);
+    startSource (newSource);
+}
+
+void AudioEngine::startSource (Source newSource)
+{
     // The old sound must fade out before the source can change.
     if (newSource == Source::plugins && ! rack.has (PluginRack::instrument))
         return;
@@ -115,7 +122,7 @@ void AudioEngine::setKey (int note, bool down)
     {
         if (noteMode.exchange (Notes::keysOnly) != Notes::keysOnly)
             startedByKey = true;
-        start (Source::plugins);
+        startSource (Source::plugins);
         if (! wantSound)
             return;
     }
@@ -128,7 +135,7 @@ bool AudioEngine::playSurgePreset (const File& file, float gainDb)
     if (! rack.loadSurgePreset (file))
         return false;
     pluginGain = Decibels::decibelsToGain (gainDb);
-    if (startedByKey)
+    if (noteMode == Notes::one) // That mode is for a plugin with its own sequencer.
         setNotes (Notes::chord);
     start (Source::plugins);
     return true;
@@ -228,6 +235,8 @@ var AudioEngine::meters()
     root->setProperty ("mood", mood.load());
     root->setProperty ("notes", noteMode.load() == Notes::chord ? "chord" : noteMode.load() == Notes::one ? "one" : "keys");
     root->setProperty ("space", space.load());
+    root->setProperty ("brightness", brightness.load());
+    root->setProperty ("movement", movement.load());
     Array<var> held;
     for (int note = 0; note < 128; ++note)
         if ((sounding[(size_t) note / 64].load() >> (note % 64) & 1) != 0)
@@ -261,12 +270,15 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     tone.prepare (rate);
     drone.prepare (rate);
     notes.ensureSize (8192);
-    unused.assign ((size_t) device->getCurrentBufferSizeSamples(), 0.0f);
+    chords.prepare (rate);
+    motion.setBrightness (brightness.load());
+    motion.setMovement (movement.load());
+    motion.prepare (rate);
     for (auto& channel : mix)
-        channel.assign (unused.size(), 0.0f);
+        channel.assign ((size_t) device->getCurrentBufferSizeSamples(), 0.0f);
     reverb.setAmount (space.load());
     reverb.prepare (rate);
-    reverbIsEmpty = true;
+    tailIsEmpty = true;
     rack.prepare (rate, device->getCurrentBufferSizeSamples());
     safety.prepare (rate);
     master.setVolumeDb (volumeDb.load());
@@ -302,13 +314,19 @@ bool AudioEngine::playPlugins (bool playing, int numSamples) noexcept
     };
 
     const auto clearing = panicking.load();
-    if (playing && ! clearing && numSamples <= (int) unused.size())
+    if (playing && ! clearing)
     {
-        drone.process (unused.data(), unused.data(), numSamples);
-        std::array<int, moodfield::DronePreview::numLayers> pitches {};
-        for (int i = 0; i < (int) pitches.size(); ++i) // One voice from each layer. Pitch 0 is D1, note 26.
-            pitches[(size_t) i] = noteMode.load() == Notes::keysOnly || (i > 0 && noteMode.load() == Notes::one) ? -1 : 26 + drone.voicePitch (i * moodfield::DronePreview::voicesPerLayer);
-        add (weaver.update (pitches, (int) (rate * 3.0 / jmax (0.25f, speed.load())), numSamples));
+        chords.setMood (mood.load());
+        chords.setSpeed (speed.load());
+        if (chordWanted.exchange (false))
+            chords.nextChord();
+        chords.process (numSamples);
+
+        const auto mode = noteMode.load();
+        auto pitches = chords.notes();
+        if (mode != Notes::chord)
+            pitches = { mode == Notes::one ? 38 : -1, -1, -1, -1 }; // 38 is D2.
+        add (weaver.update (pitches, (int) (rate / jmax (0.25f, speed.load())), numSamples));
 
         std::array<bool, 128> down {};
         for (size_t i = 0; i < down.size(); ++i)
@@ -371,18 +389,21 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     const auto active = source.load();
     drone.setMood (mood.load());
     drone.setSpeed (speed.load());
-    drone.setFirstVoicesOnly (active == Source::plugins);
     const auto played = playPlugins (wanted && active == Source::plugins, numSamples);
     if (played && active == Source::plugins && (wanted || ! fade.isSilent()))
     {
+        motion.setBrightness (brightness.load());
+        motion.setMovement (movement.load());
+        motion.process (mix[0].data(), mix[1].data(), numSamples);
         reverb.setAmount (space.load());
         reverb.process (mix[0].data(), mix[1].data(), numSamples);
-        reverbIsEmpty = false;
+        tailIsEmpty = false;
     }
-    else if (! reverbIsEmpty)
+    else if (! tailIsEmpty)
     {
+        motion.reset();
         reverb.reset(); // An old tail must not return with the next sound.
-        reverbIsEmpty = true;
+        tailIsEmpty = true;
     }
     for (int i = 0; i < numSamples; ++i)
     {
@@ -417,6 +438,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
         if (clearing)
         {
             drone.reset();
+            chords.reset();
             panicking = false;
         }
     }

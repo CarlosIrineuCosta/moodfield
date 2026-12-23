@@ -124,6 +124,12 @@ void MainView::handleCommand (const var& command)
     }
     else if (name == "key")
         engine.setKey ((int) command["note"], (bool) command["down"]);
+    else if (name == "nextChord")
+        engine.nextChord();
+    else if (name == "brightness")
+        engine.setBrightness ((float) (double) command["value"]);
+    else if (name == "movement")
+        engine.setMovement ((float) (double) command["value"]);
     else if (name == "space")
         engine.setSpace ((float) (double) command["value"]);
     else if (name == "sound")

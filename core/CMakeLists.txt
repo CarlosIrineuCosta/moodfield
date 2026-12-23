@@ -1,5 +1,6 @@
 add_library(moodfield-core STATIC
     src/AudioChoice.cpp
+    src/ChordWalk.cpp
     src/DronePreview.cpp
     src/EnvConfig.cpp
     src/Fade.cpp
@@ -7,7 +8,8 @@ add_library(moodfield-core STATIC
     src/NoteWeaver.cpp
     src/SafetyStage.cpp
     src/SpaceReverb.cpp
-    src/TestTone.cpp)
+    src/TestTone.cpp
+    src/ToneMotion.cpp)
 target_include_directories(moodfield-core PUBLIC include)
 target_compile_features(moodfield-core PUBLIC cxx_std_20)
 if(MSVC)

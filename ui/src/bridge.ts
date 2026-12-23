@@ -23,6 +23,8 @@ export interface Meters {
   notes: 'chord' | 'one' | 'keys';
   sounding: number[];
   space: number;
+  brightness: number;
+  movement: number;
   muted: boolean;
   speed: number;
   volumeDb: number;
@@ -61,7 +63,8 @@ export type Command =
   | { name: 'mute'; value: boolean }
   | { name: 'notes'; value: Meters['notes'] }
   | { name: 'key'; note: number; down: boolean }
-  | { name: 'space'; value: number }
+  | { name: 'space' | 'brightness' | 'movement'; value: number }
+  | { name: 'nextChord' }
   | { name: 'sound'; sound: string }
   | { name: 'speed'; value: number }
   | { name: 'volume'; db: number }
