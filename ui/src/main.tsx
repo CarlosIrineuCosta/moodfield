@@ -2,7 +2,7 @@ import '@fontsource/montserrat/latin-500.css';
 import '@fontsource/roboto/latin-400.css';
 import './style.css';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { type AudioState, type Meters, type MidiState, listen, send, type PluginState, type RackState } from './bridge';
@@ -30,7 +30,13 @@ function Choice(props: {
 
 const noteName = (note: number) => `${['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'][note % 12]}${Math.floor(note / 12) - 1}`;
 const isBlack = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
-const pianoNotes = Array.from({ length: 49 }, (_, i) => 36 + i); // C2 to C6
+const pianoNotes = Array.from({ length: 61 }, (_, i) => 24 + i); // C1 to C6
+
+// The PC keyboard as two piano keyboards. The codes name positions, so any language layout works.
+const pcKeys = new Map<string, number>();
+const addRow = (first: number, codes: string) => codes.split(' ').forEach((code, i) => { if (code !== '-') pcKeys.set(code, first + i); });
+addRow(24, 'KeyZ KeyS KeyX KeyD KeyC KeyV KeyG KeyB KeyH KeyN KeyJ KeyM Comma KeyL Period Semicolon Slash');
+addRow(48, 'KeyQ Digit2 KeyW Digit3 KeyE KeyR Digit5 KeyT Digit6 KeyY Digit7 KeyU KeyI Digit9 KeyO Digit0 KeyP BracketLeft Equal BracketRight');
 
 function Piano({ meters, instrument }: { meters?: Meters; instrument?: string }) {
   const [hold, setHold] = useState(false);
@@ -45,6 +51,46 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
     if (hold) setHeld(down ? [...held, note] : held.filter((n) => n !== note));
     send({ name: 'key', note, down });
   };
+  // The listeners stay for the whole session, so they read the newest functions from here.
+  const [octave, setOctave] = useState(0);
+  const live = useRef({ press, release, octave, ready: !!instrument });
+  live.current = { press, release, octave, ready: !!instrument };
+  useEffect(() => {
+    const pressed = new Map<string, number>(); // The note of each key, also after an octave change.
+    const onDown = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement && e.target.type === 'search';
+      if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.code === 'PageUp' || e.code === 'PageDown') {
+        e.preventDefault();
+        if (!e.repeat) setOctave((o) => Math.max(-1, Math.min(3, o + (e.code === 'PageUp' ? 1 : -1))));
+        return;
+      }
+      const base = pcKeys.get(e.code);
+      if (base === undefined) return;
+      e.preventDefault();
+      if (e.repeat || pressed.has(e.code) || !live.current.ready) return;
+      const note = base + 12 * live.current.octave;
+      pressed.set(e.code, note);
+      live.current.press(note);
+    };
+    const letGo = (code: string) => {
+      const note = pressed.get(code);
+      pressed.delete(code);
+      // Two PC keys can share a note after an octave change.
+      if (note !== undefined && ![...pressed.values()].includes(note)) live.current.release(note);
+    };
+    const onUp = (e: KeyboardEvent) => letGo(e.code);
+    const onBlur = () => [...pressed.keys()].forEach(letGo); // A lost key-up must not leave a note on.
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
   const toggleHold = () => {
     held.forEach((note) => send({ name: 'key', note, down: false }));
     setHeld([]);
@@ -56,7 +102,12 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
         <p id="sounding" role="status">
           {!instrument ? 'Choose a sound first.' : sounding.length ? `${instrument} plays ${sounding.map(noteName).join('  ')}` : `${instrument} is silent. Press a key.`}
         </p>
-        <button className="plain" aria-pressed={hold} onClick={toggleHold}>Hold keys</button>
+        <div className="row">
+          <button className="plain" disabled={octave <= -1} onClick={() => setOctave(octave - 1)}>Oct down</button>
+          <output id="octave">{octave > 0 ? `+${octave}` : octave}</output>
+          <button className="plain" disabled={octave >= 3} onClick={() => setOctave(octave + 1)}>Oct up</button>
+          <button className="plain" aria-pressed={hold} onClick={toggleHold}>Hold keys</button>
+        </div>
       </div>
       <div className="piano" role="group" aria-label="Keyboard">
         {pianoNotes.map((note) => (
@@ -68,6 +119,7 @@ function Piano({ meters, instrument }: { meters?: Meters; instrument?: string })
           </button>
         ))}
       </div>
+      <p className="keys-hint">{`PC keyboard: Z plays ${noteName(24 + 12 * octave)}, Q plays ${noteName(48 + 12 * octave)}. Page Up and Page Down change the octave. Esc mutes.`}</p>
     </div>
   );
 }

@@ -60,6 +60,9 @@ h2 { margin: 0 0 8px; font-size: 16px; }
 .piano { display: flex; height: 110px; margin: 8px 0 14px; touch-action: none; user-select: none; }
 .piano button { min-width: 0; min-height: 0; padding: 0 0 6px; border-radius: 0 0 4px 4px; font-size: 11px; }
 .piano .white { flex: 1; display: flex; align-items: flex-end; justify-content: center; background: #d9dce3; border: 1px solid #0b0d12; color: #3a3f4b; }
-.piano .black { z-index: 1; flex: 0 0 1.9%; height: 64%; margin: 0 -0.95%; background: #171a22; border: 1px solid #0b0d12; }
+.piano .black { z-index: 1; flex: 0 0 1.6%; height: 64%; margin: 0 -0.8%; background: #171a22; border: 1px solid #0b0d12; }
 .piano button.on { background: var(--light); }
 .piano button:disabled { opacity: 0.4; }
+.piano-area .row { align-items: center; }
+#octave { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.keys-hint { margin: 0 0 14px; font-size: 13px; }

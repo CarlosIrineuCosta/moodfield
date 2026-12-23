@@ -226,6 +226,22 @@ try {
     check(await until(`${shown}.endsWith('plays D4')`), 'a key plays one note alone');
     await key('pointerup');
     check(await until(`${shown}.includes('silent')`), 'the note ends with the key');
+    const pc = async (type, code) => { await call('Input.dispatchKeyEvent', { type, code, key: code.slice(-1).toLowerCase() }); };
+    for (const [code, name] of [['KeyQ', 'C3'], ['Digit2', 'C#3'], ['KeyZ', 'C1'], ['KeyS', 'C#1'], ['BracketRight', 'G4'], ['Slash', 'E2']]) {
+      await pc('keyDown', code);
+      check(await until(`${shown}.endsWith('plays ${name}')`), `the PC key ${code} plays ${name}`);
+      await pc('keyUp', code);
+      await until(`${shown}.includes('silent')`);
+    }
+    await pc('keyDown', 'KeyQ');
+    await pc('keyDown', 'PageUp');
+    await until(`document.querySelector('#octave').textContent === '+1'`);
+    await pc('keyUp', 'KeyQ');
+    check(await until(`${shown}.includes('silent')`), 'an octave change leaves no stuck note');
+    await pc('keyDown', 'KeyQ');
+    check(await until(`${shown}.endsWith('plays C4')`), 'Page Up moves the keys up one octave');
+    await run(`window.dispatchEvent(new Event('blur'))`);
+    check(await until(`${shown}.includes('silent')`), 'leaving the window ends the notes');
     const oneNote = `[...document.querySelectorAll('.mood')].find((b) => b.textContent === 'One note')`;
     await run(`${oneNote}.click()`);
     check(await until(`${oneNote}.getAttribute('aria-pressed') === 'true'`), 'the one-note mode works');
