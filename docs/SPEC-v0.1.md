@@ -83,10 +83,10 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 
 ### M1: plugin host
 
-- [ ] Scan VST3 plugins in the separate `scanner` process, one file at a time.
-- [ ] When a scan crashes or exceeds its time limit, add the file to a skip list and continue. Let the user retry it.
+- [x] Scan VST3 plugins in the separate `scanner` process, one file at a time.
+- [x] When a scan crashes or exceeds its time limit, add the file to a skip list and continue. Let the user retry it.
 - [ ] Set the time limit to 20 minutes per file, because a WaveShell file can hold many plugins. Show progress and allow cancellation.
-- [ ] Cache the scan result. Do not rescan at each start.
+- [x] Cache the scan result. Do not rescan at each start.
 - [ ] Create and destroy plugins on the message thread.
 - [ ] Load one instrument and one insert effect into a layer. Open their own editor windows.
 - [ ] Save and restore the session as JSON, including each plugin's state. Autosave every 60 seconds to a separate file.

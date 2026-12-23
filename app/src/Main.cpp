@@ -4,6 +4,7 @@
 #include "AudioEngine.h"
 #include "MainView.h"
 #include "MidiMonitor.h"
+#include "PluginLibrary.h"
 
 class MoodfieldApp final : public juce::JUCEApplication
 {
@@ -21,7 +22,8 @@ public:
 
         engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"));
         midi = std::make_unique<MidiMonitor>();
-        window = std::make_unique<Window> (*engine, *midi, folders);
+        library = std::make_unique<PluginLibrary> (folders);
+        window = std::make_unique<Window> (*engine, *midi, *library, folders);
 
         if (arguments.contains ("--inject-midi"))
         {
@@ -33,6 +35,7 @@ public:
     void shutdown() override
     {
         window.reset();
+        library.reset();
         midi.reset();
         engine.reset();
         juce::Logger::setCurrentLogger (nullptr);
@@ -42,12 +45,12 @@ public:
 private:
     struct Window final : juce::DocumentWindow
     {
-        Window (AudioEngine& engine, MidiMonitor& midi, const AppFolders& folders)
+        Window (AudioEngine& engine, MidiMonitor& midi, PluginLibrary& library, const AppFolders& folders)
             : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons),
               positionFile (folders.windowFile())
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainView (engine, midi, folders), false);
+            setContentOwned (new MainView (engine, midi, library, folders), false);
             setResizable (true, false);
             setResizeLimits (560, 520, 8000, 8000);
             if (! restoreWindowStateFromString (positionFile.loadFileAsString()))
@@ -67,6 +70,7 @@ private:
     std::unique_ptr<juce::FileLogger> logger;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MidiMonitor> midi;
+    std::unique_ptr<PluginLibrary> library;
     std::unique_ptr<Window> window;
 };
 

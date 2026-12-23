@@ -5,7 +5,7 @@ import './style.css';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type AudioState, type Meters, type MidiState, listen, send } from './bridge';
+import { type AudioState, type Meters, type MidiState, listen, send, type PluginState } from './bridge';
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -25,6 +25,50 @@ function Choice(props: {
         {props.options.map((o) => <option key={o.value} value={o.value}>{o.text}</option>)}
       </select>
     </label>
+  );
+}
+
+function PluginPanel({ library }: { library?: PluginState }) {
+  const [search, setSearch] = useState('');
+  const plugins = library?.plugins ?? [];
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = plugins.filter((p) => words.every((word) => `${p.name} ${p.maker}`.toLowerCase().includes(word)));
+  const shown = matches.slice(0, 60);
+  return (
+    <section className="plugins" aria-label="Plugins">
+      <h2>Plugins</h2>
+      <div className="tools">
+        {library?.scanning
+          ? <button id="cancel-scan" className="plain" onClick={() => send({ name: 'cancelScan' })}>Cancel scan</button>
+          : <button id="scan" className="plain" onClick={() => send({ name: 'scanPlugins' })}>Scan for plugins</button>}
+        <p id="scan-status" role="status">
+          {library?.scanning
+            ? `File ${library.done + 1} of ${library.total}: ${library.current}, ${clock(library.seconds)}`
+            : `${plugins.length} plugins known`}
+        </p>
+      </div>
+      {plugins.length > 0 && (
+        <input id="plugin-search" type="search" placeholder="Search by name or maker" aria-label="Search plugins"
+          value={search} onChange={(e) => setSearch(e.target.value)} />
+      )}
+      <ul className="list">
+        {shown.map((p) => (
+          <li key={p.id}><span>{p.name}</span><span>{p.maker}</span><span>{p.instrument ? 'Instrument' : 'Effect'}</span></li>
+        ))}
+      </ul>
+      {matches.length > shown.length && <p>{matches.length - shown.length} more. Search to find them.</p>}
+      {(library?.skipped?.length ?? 0) > 0 && (
+        <>
+          <h3>Skipped files</h3>
+          <ul className="list skipped">
+            {library!.skipped!.map((p) => (
+              <li key={p.file}><span>{p.name}</span><span>{p.reason}</span>
+                <button className="plain" disabled={library!.scanning} onClick={() => send({ name: 'retryPlugin', file: p.file })}>Try again</button></li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -88,9 +132,11 @@ function App() {
   const [state, setState] = useState<AudioState>();
   const [meters, setMeters] = useState<Meters>();
   const [midi, setMidi] = useState<MidiState>();
+  const [library, setLibrary] = useState<PluginState>();
 
   useEffect(() => {
-    const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi)];
+    const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi),
+      listen<PluginState>('plugins', (news) => setLibrary((old) => ({ ...old, ...news })))];
     send({ name: 'state' });
     return () => removers.forEach((remove) => remove());
   }, []);
@@ -138,7 +184,7 @@ function App() {
             const active = playing && meters?.source === source;
             const label = source === 'drone' ? 'drone preview' : 'test tone';
             return (
-              <button key={source} id={source} className="main" disabled={!ready || (playing && !active)}
+              <button key={source} id={source} className={active ? 'main active' : 'main'} disabled={!ready || (playing && !active)}
                 onClick={() => send(active ? { name: 'stop' } : { name: 'start', source })}>
                 {active ? `Stop ${label}` : `Start ${label}`}
               </button>
@@ -159,6 +205,8 @@ function App() {
         </label>
         <p>{hint}</p>
       </section>
+
+      <PluginPanel library={library} />
 
       <MidiPanel midi={midi} />
 

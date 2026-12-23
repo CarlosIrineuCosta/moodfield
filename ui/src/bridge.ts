@@ -34,11 +34,23 @@ export interface MidiState {
   recent: { port: string; text: string; raw: string }[];
 }
 
+export interface PluginState {
+  scanning: boolean;
+  current: string;
+  seconds: number;
+  done: number;
+  total: number;
+  // The app sends the lists only when they change.
+  plugins?: { id: string; name: string; maker: string; instrument: boolean }[];
+  skipped?: { file: string; name: string; reason: string }[];
+}
+
 export type Command =
   | { name: 'state' | 'rescan' | 'stop' }
   | { name: 'start'; source: 'tone' | 'drone' }
   | { name: 'mood'; index: number }
-  | { name: 'panic' }
+  | { name: 'panic' | 'scanPlugins' | 'cancelScan' }
+  | { name: 'retryPlugin'; file: string }
   | { name: 'mute'; value: boolean }
   | { name: 'speed'; value: number }
   | { name: 'volume'; db: number }
@@ -54,7 +66,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters' | 'midi', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

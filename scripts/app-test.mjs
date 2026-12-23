@@ -1,7 +1,7 @@
 // Drives the real app through its screen in test mode. No sound reaches the output.
 // Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png]
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,12 +15,22 @@ mkdirSync(data, { recursive: true });
 const place = join(root, 'userdata', 'window.txt');
 if (existsSync(place)) copyFileSync(place, join(data, 'window.txt'));
 
+// Fake plugins that crash, hang or contain nothing, and one real plugin if there is one.
+const fakes = join(data, 'plugins');
+mkdirSync(fakes);
+for (const name of ['moodfield-test-crash', 'moodfield-test-hang', 'not-a-plugin']) writeFileSync(join(fakes, `${name}.vst3`), 'test');
+const installed = join(process.env.CommonProgramFiles, 'VST3');
+const real = existsSync(installed) && readdirSync(installed).filter((f) => f.endsWith('.vst3') && !f.startsWith('WaveShell'))
+  .map((f) => join(installed, f))[0];
+
 const port = 9333;
 const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi'], {
   cwd: data,
   env: {
     ...process.env,
     MOODFIELD_DATA_DIR: data,
+    MOODFIELD_VST3_DIRS: real ? `${fakes};${real}` : fakes,
+    MOODFIELD_SCAN_LIMIT_SECONDS: '15',
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
 });
@@ -158,6 +168,23 @@ try {
   check((await peak()) === -Infinity, 'Panic silences the drone and its reverb');
   await run(`${drone}.click()`);
   check(await until(`${drone}.textContent.startsWith('Stop')`), 'the drone can start after Panic');
+
+  // The drone still plays, so this also shows that a scan does not disturb the sound.
+  await run(`document.querySelector('#scan').click()`);
+  check(await until(`!!document.querySelector('#cancel-scan')`), 'the plugin scan starts');
+  const scanned = `document.querySelector('.skipped')?.children.length === 3 && !!document.querySelector('#scan')`;
+  check(await until(scanned, 60000), 'the scan continues after a crash, a hang and a bad file');
+  const reasons = await run(`document.querySelector('.skipped')?.innerText ?? ''`);
+  check(reasons.includes('Crashed') && reasons.includes('Took too long') && reasons.includes('No plugin found'), 'each skipped file shows its reason');
+  if (real) check(!(await run(`document.querySelector('#scan-status').textContent`)).startsWith('0 '), 'the scan finds a real plugin');
+  await run(`document.querySelector('.skipped button').click()`);
+  check(await until(`!!document.querySelector('#cancel-scan')`), 'a skipped file can be tried again');
+  check(await until(scanned, 20000), 'a failed retry returns to the skip list');
+  await run(`document.querySelector('#scan').click()`);
+  await sleep(500);
+  check(await run(`!!document.querySelector('#scan')`), 'a second scan has nothing to do');
+  check(readFileSync(join(data, 'plugins.xml'), 'utf8').includes('SKIPPED'), 'the plugin list is saved');
+  check((await run(`document.querySelector('#dropouts').textContent`)) === '0', 'no dropout during the scan');
   socket.close();
 } catch (error) {
   check(false, error.message);

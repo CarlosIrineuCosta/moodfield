@@ -31,9 +31,10 @@ static std::optional<WebBrowserComponent::Resource> findResource (const String& 
     return {};
 }
 
-MainView::MainView (AudioEngine& e, MidiMonitor& m, const AppFolders& f)
+MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, const AppFolders& f)
     : engine (e),
       midi (m),
+      library (l),
       folders (f),
       browser (WebBrowserComponent::Options()
                    .withBackend (WebBrowserComponent::Options::Backend::webview2)
@@ -107,6 +108,12 @@ void MainView::handleCommand (const var& command)
         engine.setVolumeDb ((float) (double) command["db"]);
     else if (name == "mood")
         engine.setMood ((int) command["index"]);
+    else if (name == "scanPlugins")
+        library.scan();
+    else if (name == "cancelScan")
+        library.cancel();
+    else if (name == "retryPlugin")
+        library.retry (command["file"].toString());
     else if (name == "rescan")
     {
         engine.rescan();
@@ -126,6 +133,7 @@ void MainView::sendState()
     state.getDynamicObject()->setProperty ("error", error);
     browser.emitEventIfBrowserIsVisible ("state", state);
     browser.emitEventIfBrowserIsVisible ("midi", midi.takeChanges (true));
+    browser.emitEventIfBrowserIsVisible ("plugins", library.takeChanges (true));
 }
 
 void MainView::timerCallback()
@@ -138,4 +146,6 @@ void MainView::timerCallback()
     browser.emitEventIfBrowserIsVisible ("meters", meters);
     if (const auto changes = midi.takeChanges(); ! changes.isVoid())
         browser.emitEventIfBrowserIsVisible ("midi", changes);
+    if (const auto changes = library.takeChanges(); ! changes.isVoid())
+        browser.emitEventIfBrowserIsVisible ("plugins", changes);
 }

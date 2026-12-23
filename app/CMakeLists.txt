@@ -14,10 +14,12 @@ target_sources(moodfield PRIVATE
     src/AudioEngine.cpp
     src/Main.cpp
     src/MainView.cpp
-    src/MidiMonitor.cpp)
+    src/MidiMonitor.cpp
+    src/PluginLibrary.cpp)
 
 target_compile_definitions(moodfield PRIVATE
     JUCE_ASIO=1
+    JUCE_PLUGINHOST_VST3=1
     JUCE_DIRECTSOUND=0
     JUCE_WASAPI=1
     JUCE_WEB_BROWSER=1
@@ -30,6 +32,7 @@ target_link_libraries(moodfield PRIVATE
     moodfield-core
     moodfield-ui
     juce::juce_audio_devices
+    juce::juce_audio_processors
     juce::juce_gui_extra
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
