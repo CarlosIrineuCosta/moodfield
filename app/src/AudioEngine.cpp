@@ -82,23 +82,42 @@ String AudioEngine::open (const String& type, const String& device, double sampl
     return {};
 }
 
-void AudioEngine::start()
+void AudioEngine::start (Source newSource)
 {
-    if (! running || wantTone)
+    // The old sound must fade out before the source can change.
+    if (! running || off || panicking || wantSound || (! silent && newSource != source))
         return;
 
+    source = newSource;
     xRunsAtStart = driverXRuns();
     startedAt = Time::getMillisecondCounter();
     stoppedAt = 0;
     resetCounters = true;
     silent = false;
-    wantTone = true;
+    wantSound = true;
 }
 
 void AudioEngine::stop()
 {
-    if (wantTone.exchange (false))
+    if (wantSound.exchange (false))
         stoppedAt = Time::getMillisecondCounter();
+}
+
+void AudioEngine::setOff (bool shouldBeOff)
+{
+    if (shouldBeOff == off)
+        return;
+    off = shouldBeOff; // First, so that the gate closes at once.
+    stop();
+    Logger::writeToLog (shouldBeOff ? "Audio off" : "Audio on");
+}
+
+void AudioEngine::panic()
+{
+    if (running)
+        panicking = true;
+    stop();
+    Logger::writeToLog ("Panic");
 }
 
 void AudioEngine::fadeOutAndWait()
@@ -153,8 +172,12 @@ var AudioEngine::meters()
 {
     auto* root = new DynamicObject();
     root->setProperty ("running", running.load());
-    root->setProperty ("playing", wantTone.load());
-    root->setProperty ("peakDb", Decibels::gainToDecibels (peak.load(), -100.0f));
+    root->setProperty ("playing", wantSound.load());
+    root->setProperty ("source", source.load() == Source::drone ? "drone" : "tone");
+    root->setProperty ("mood", mood.load());
+    root->setProperty ("off", off.load());
+    root->setProperty ("volumeDb", volumeDb.load());
+    root->setProperty ("peakDb", Decibels::gainToDecibels (peak.exchange (0.0f), -100.0f));
     root->setProperty ("load", manager.getCpuUsage() * 100.0);
     root->setProperty ("dropouts", dropouts());
     root->setProperty ("seconds", seconds());
@@ -177,7 +200,11 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     rate = device->getCurrentSampleRate();
     fade.prepare (rate);
     tone.prepare (rate);
+    drone.prepare (rate);
     safety.prepare (rate);
+    master.setVolumeDb (volumeDb.load());
+    master.prepare (rate);
+    panicking = false;
     lastCallback = 0;
     silent = true;
     running = true;
@@ -188,7 +215,7 @@ void AudioEngine::audioDeviceStopped()
     running = false;
     silent = true;
     peak = 0.0f;
-    if (wantTone.exchange (false))
+    if (wantSound.exchange (false))
         stoppedAt = Time::getMillisecondCounter();
 }
 
@@ -211,7 +238,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
         lastCallback = 0;
     }
 
-    const auto wanted = wantTone.load();
+    const auto wanted = wantSound.load();
 
     // A gap longer than two buffers plus 5 ms means that the driver probably ran dry.
     if (lastCallback != 0 && wanted && rate > 0.0)
@@ -224,17 +251,40 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     lastCallback = now;
 
     fade.setOpen (wanted);
+    const auto useDrone = source.load() == Source::drone;
+    drone.setMood (mood.load());
     for (int i = 0; i < numSamples; ++i)
     {
         const auto gain = fade.next();
-        const auto value = gain > 0.0f ? tone.next() * gain : 0.0f;
+        float left = 0.0f, right = 0.0f;
+        if (gain > 0.0f)
+        {
+            if (useDrone)
+                drone.process (&left, &right, 1);
+            else
+                left = right = tone.next();
+        }
         for (int c = 0; c < numOutputs; ++c)
-            if (outputs[c] != nullptr)
-                outputs[c][i] = c < 2 ? value : 0.0f;
+            outputs[c][i] = c == 0 ? left * gain : c == 1 ? right * gain : 0.0f;
     }
 
     safety.process (outputs, numOutputs, numSamples);
-    peak = safety.lastPeak();
+
+    const auto clearing = panicking.load();
+    master.setVolumeDb (volumeDb.load());
+    master.setOff (off.load() || clearing);
+    master.process (outputs, numOutputs, numSamples);
+    if (master.isClosed() && ! wanted)
+    {
+        // The gate is shut, so the source can stop without a click.
+        fade.prepare (rate);
+        if (clearing)
+        {
+            drone.reset();
+            panicking = false;
+        }
+    }
+    peak = jmax (peak.load(), master.lastPeak()); // The screen reads it and resets it.
     badSamples = safety.badSamples();
     if (wanted)
         samplesPlayed += numSamples;

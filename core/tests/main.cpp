@@ -1,6 +1,8 @@
 #include <moodfield/AudioChoice.h>
+#include <moodfield/DronePreview.h>
 #include <moodfield/EnvConfig.h>
 #include <moodfield/Fade.h>
+#include <moodfield/MasterStage.h>
 #include <moodfield/SafetyStage.h>
 #include <moodfield/TestTone.h>
 
@@ -158,6 +160,150 @@ static void audioChoiceUsesDriverOffers()
     CHECK (chooseBufferSize ({}) == 0);
 }
 
+static void masterVolumeIsSmoothAndNeverBoosts()
+{
+    MasterStage master;
+    master.setVolumeDb (MasterStage::startDb);
+    master.prepare (48000.0);
+    const auto run = [&] (int samples)
+    {
+        std::vector<float> data (static_cast<std::size_t> (samples), 1.0f);
+        auto* channel = data.data();
+        master.process (&channel, 1, samples);
+        return data;
+    };
+
+    CHECK (std::abs (run (4800).back() - 0.1f) < 1.0e-4f);
+    master.setVolumeDb (0.0f);
+    const auto up = run (9600);
+    float biggest = 0.0f;
+    for (std::size_t i = 1; i < up.size(); ++i)
+        biggest = std::max (biggest, std::abs (up[i] - up[i - 1]));
+    CHECK (biggest < 0.0005f);
+    CHECK (std::abs (up.back() - 1.0f) < 1.0e-4f);
+
+    master.setVolumeDb (40.0f);
+    CHECK (run (9600).back() <= 1.0f);
+    master.setVolumeDb (MasterStage::minDb);
+    CHECK (run (9600).back() == 0.0f);
+    master.setVolumeDb (std::numeric_limits<float>::quiet_NaN());
+    CHECK (run (9600).back() == 0.0f);
+}
+
+static void audioOffIsFastAndStaysOff()
+{
+    MasterStage master;
+    master.setVolumeDb (0.0f);
+    master.prepare (48000.0);
+    std::vector<float> data (48000, 0.8f);
+    auto* channel = data.data();
+    master.process (&channel, 1, 4800);
+    CHECK (! master.isClosed());
+
+    master.setOff (true);
+    std::fill (data.begin(), data.end(), 0.8f);
+    master.process (&channel, 1, 48000);
+    const auto silentFrom = std::find (data.begin(), data.end(), 0.0f) - data.begin();
+    CHECK (silentFrom > 100 && silentFrom <= 242); // About 5 ms.
+    CHECK (std::all_of (data.begin() + silentFrom, data.end(), [] (float x) { return x == 0.0f; }));
+    CHECK (master.isClosed() && master.lastPeak() > 0.0f);
+
+    master.setVolumeDb (0.0f); // The volume control cannot open the gate.
+    std::fill (data.begin(), data.end(), 0.8f);
+    master.process (&channel, 1, 4800);
+    CHECK (master.lastPeak() == 0.0f);
+}
+
+static void lowVolumeHoldsARunawaySource()
+{
+    SafetyStage safety;
+    MasterStage master;
+    safety.prepare (48000.0);
+    master.setVolumeDb (-40.0f);
+    master.prepare (48000.0);
+    std::vector<float> data (4800, 1.0e20f);
+    data[100] = std::numeric_limits<float>::infinity();
+    auto* channel = data.data();
+    safety.process (&channel, 1, 4800);
+    master.process (&channel, 1, 4800);
+    CHECK (master.lastPeak() <= 0.00892f);
+}
+
+static void droneResetIsSilent()
+{
+    DronePreview drone;
+    drone.prepare (48000.0);
+    std::vector<float> left (48000), right (48000);
+    for (int i = 0; i < 6; ++i)
+        drone.process (left.data(), right.data(), 48000);
+    CHECK (std::abs (*std::max_element (left.begin(), left.end())) > 0.01f);
+    drone.reset();
+    drone.process (left.data(), right.data(), 480);
+    CHECK (std::all_of (left.begin(), left.begin() + 480, [] (float x) { return std::abs (x) < 0.001f; }));
+}
+
+static void droneIsSafeAndSmooth()
+{
+    for (double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        DronePreview drone;
+        drone.prepare (rate);
+        const auto second = static_cast<int> (rate);
+        std::vector<float> left (static_cast<std::size_t> (second)), right (left.size());
+        float peak = 0.0f, last = 0.0f, biggestStep = 0.0f;
+        bool finite = true;
+
+        for (int s = 0; s < 75; ++s)
+        {
+            drone.setMood (s / 15);
+            drone.process (left.data(), right.data(), second);
+            for (std::size_t i = 0; i < left.size(); ++i)
+            {
+                finite = finite && std::isfinite (left[i]) && std::isfinite (right[i]);
+                peak = std::max ({ peak, std::abs (left[i]), std::abs (right[i]) });
+                biggestStep = std::max (biggestStep, std::abs (left[i] - last));
+                last = left[i];
+            }
+        }
+        std::cout << "drone at " << rate << " Hz: peak " << 20.0f * std::log10 (peak) << " dBFS, biggest step " << biggestStep << '\n';
+        CHECK (finite);
+        CHECK (peak > 0.05f && peak < 0.5f);
+        CHECK (biggestStep < 0.05f);
+    }
+}
+
+static void droneMovesOnlyVoicesThatDiffer()
+{
+    DronePreview drone;
+    drone.prepare (48000.0);
+    std::vector<float> left (480), right (480);
+    std::array<int, DronePreview::numVoices> before {}, now {};
+    const auto pitches = [&] (auto& into) { for (int v = 0; v < DronePreview::numVoices; ++v) into[static_cast<std::size_t> (v)] = drone.voicePitch (v); };
+    pitches (before);
+    const auto start = before;
+
+    drone.setMood (3);
+    int mostAtOnce = 0;
+    for (int block = 0; block < 100 * 30; ++block)
+    {
+        drone.process (left.data(), right.data(), 480);
+        pitches (now);
+        int moved = 0;
+        for (std::size_t v = 0; v < now.size(); ++v)
+            moved += now[v] != before[v];
+        mostAtOnce = std::max (mostAtOnce, moved);
+        before = now;
+    }
+    CHECK (mostAtOnce == 1);
+    CHECK (now != start);
+
+    drone.setMood (0);
+    for (int block = 0; block < 100 * 30; ++block)
+        drone.process (left.data(), right.data(), 480);
+    pitches (now);
+    CHECK (now == start);
+}
+
 static void envOrderIsCorrect()
 {
     EnvConfig config ([] (const std::string& name) { return name == "REAL" ? std::string ("from-real") : std::string(); });
@@ -185,6 +331,12 @@ int main()
     fadeReversesWithoutJump();
     toneIsQuietAndTuned();
     audioChoiceUsesDriverOffers();
+    masterVolumeIsSmoothAndNeverBoosts();
+    audioOffIsFastAndStaysOff();
+    lowVolumeHoldsARunawaySource();
+    droneResetIsSilent();
+    droneIsSafeAndSmooth();
+    droneMovesOnlyVoicesThatDiffer();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";
     return failures == 0 ? 0 : 1;

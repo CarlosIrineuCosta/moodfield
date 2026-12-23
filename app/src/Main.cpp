@@ -49,7 +49,7 @@ private:
             setContentOwned (new MainView (engine, midi, folders), false);
             setResizable (true, false);
             setResizeLimits (560, 520, 8000, 8000);
-            centreWithSize (900, 800);
+            centreWithSize (900, 880);
             setVisible (true);
         }
 

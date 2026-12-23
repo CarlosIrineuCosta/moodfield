@@ -1,7 +1,9 @@
 add_library(moodfield-core STATIC
     src/AudioChoice.cpp
+    src/DronePreview.cpp
     src/EnvConfig.cpp
     src/Fade.cpp
+    src/MasterStage.cpp
     src/SafetyStage.cpp
     src/TestTone.cpp)
 target_include_directories(moodfield-core PUBLIC include)

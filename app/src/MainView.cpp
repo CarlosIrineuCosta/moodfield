@@ -94,9 +94,17 @@ void MainView::handleCommand (const var& command)
     const auto name = command["name"].toString();
 
     if (name == "start")
-        engine.start();
+        engine.start (command["source"].toString() == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
     else if (name == "stop")
         engine.stop();
+    else if (name == "off")
+        engine.setOff ((bool) command["value"]);
+    else if (name == "panic")
+        engine.panic();
+    else if (name == "volume")
+        engine.setVolumeDb ((float) (double) command["db"]);
+    else if (name == "mood")
+        engine.setMood ((int) command["index"]);
     else if (name == "rescan")
     {
         engine.rescan();
@@ -105,7 +113,9 @@ void MainView::handleCommand (const var& command)
     else if (name == "open")
         openDevice (command["type"].toString(), command["device"].toString(), (double) command["rate"], (int) command["buffer"]);
 
-    sendState();
+    // The state message lists all devices. Frequent commands do not need it.
+    if (name == "state" || name == "open" || name == "rescan")
+        sendState();
 }
 
 void MainView::sendState()
@@ -121,7 +131,7 @@ void MainView::timerCallback()
     const auto meters = engine.meters();
     const bool playing = meters["playing"];
     if (playing != wasPlaying)
-        Logger::writeToLog (playing ? String ("Tone started") : "Tone stopped: " + engine.summary());
+        Logger::writeToLog (playing ? "Sound started: " + meters["source"].toString() : "Sound stopped: " + engine.summary());
     wasPlaying = playing;
     browser.emitEventIfBrowserIsVisible ("meters", meters);
     if (const auto changes = midi.takeChanges(); ! changes.isVoid())

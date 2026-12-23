@@ -55,6 +55,16 @@ try {
     return false;
   };
   const button = `document.querySelector('#tone')`;
+  const peak = async () => {
+    const text = await run(`document.querySelectorAll('dd')[1].textContent`);
+    return text === 'Silent' ? -Infinity : parseFloat(text);
+  };
+  const setVolume = (db) => run(`(() => {
+    const slider = document.querySelector('#volume');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, ${db});
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    slider.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  })()`);
 
   await call('Network.enable');
   check(await until(`!!${button}`), 'the screen shows the controls');
@@ -79,9 +89,16 @@ try {
   await run(`${button}.click()`);
   check(await until(`${button}.textContent.startsWith('Stop')`), 'the button starts the tone');
   await sleep(1000);
-  const peak = await run(`document.querySelectorAll('dd')[1].textContent`);
-  check(Math.abs(parseFloat(peak) + 36) < 0.5, `the level is -36 dBFS (${peak})`);
-  if (shot) writeFileSync(shot, Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  let level = await peak();
+  check(Math.abs(level + 56) < 0.5, `the volume starts at -20 dB (peak ${level} dBFS)`);
+  await setVolume(0);
+  await sleep(500);
+  level = await peak();
+  check(Math.abs(level + 36) < 0.5, `the tone is -36 dBFS at full volume (${level})`);
+  await setVolume(-60);
+  await sleep(500);
+  check((await peak()) === -Infinity, 'the lowest volume is silent');
+  await setVolume(-10);
 
   await call('Page.reload');
   await sleep(1500);
@@ -98,6 +115,40 @@ try {
   check(await until(`${button}.textContent.startsWith('Start')`), 'the button stops the tone');
   await sleep(300);
   check(await until(`document.querySelectorAll('dd')[1].textContent === 'Silent'`), 'the output is silent after the fade');
+
+  const drone = `document.querySelector('#drone')`;
+  await run(`${drone}.click()`);
+  check(await until(`${drone}.textContent.startsWith('Stop')`), 'the drone preview starts');
+  await run(`document.querySelectorAll('.mood')[3].click()`);
+  check(await until(`document.querySelectorAll('.mood')[3].getAttribute('aria-pressed') === 'true'`), 'the mood changes');
+  await sleep(8000);
+  level = -Infinity;
+  for (let i = 0; i < 20; ++i) { level = Math.max(level, await peak()); await sleep(100); }
+  check(level > -50 && level < -16, `the drone level is safe (${level} dBFS)`);
+  check(await run(`document.querySelector('#dropouts').textContent`) === '0', `no dropout in the drone, audio load ${await run(`document.querySelectorAll('dd')[2].textContent`)}`);
+  if (shot) writeFileSync(shot, Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(300);
+  check((await peak()) === -Infinity, 'the Escape key turns the audio off');
+  check(await run(`${drone}.disabled && ${button}.disabled`), 'nothing can start while the audio is off');
+  await run(`document.querySelector('#off').click()`);
+  await sleep(400);
+  check((await peak()) === -Infinity, 'turning the audio on does not restart the sound');
+  await run(`${drone}.click()`);
+  await sleep(4000);
+  check((await peak()) > -60, 'the drone starts again');
+  await run(`document.querySelector('#off').click()`);
+  await sleep(300);
+  check((await peak()) === -Infinity, 'the Audio Off button turns the audio off');
+  await run(`document.querySelector('#off').click()`);
+  await run(`${drone}.click()`);
+  await sleep(3000);
+  await run(`document.querySelector('#panic').click()`);
+  await sleep(300);
+  check((await peak()) === -Infinity, 'Panic silences the drone and its reverb');
+  await run(`${drone}.click()`);
+  check(await until(`${drone}.textContent.startsWith('Stop')`), 'the drone can start after Panic');
   socket.close();
 } catch (error) {
   check(false, error.message);

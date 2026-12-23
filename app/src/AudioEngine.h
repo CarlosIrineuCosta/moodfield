@@ -3,7 +3,9 @@
 #include <atomic>
 
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <moodfield/DronePreview.h>
 #include <moodfield/Fade.h>
+#include <moodfield/MasterStage.h>
 #include <moodfield/SafetyStage.h>
 #include <moodfield/TestTone.h>
 
@@ -16,14 +18,27 @@ public:
     ~AudioEngine() override;
 
     juce::String open (const juce::String& type, const juce::String& device, double sampleRate, int bufferSize);
-    void start();
+    enum class Source { tone, drone };
+    void start (Source);
+    void setMood (int index) noexcept { mood = juce::jlimit (0, moodfield::DronePreview::numMoods - 1, index); }
     void stop();
-    bool isPlaying() const noexcept { return wantTone.load(); }
+
+    /** Silences the output in 5 ms and stops the source. Nothing plays until setOff (false). */
+    void setOff (bool shouldBeOff);
+
+    /** Silences and clears everything that sounds, then leaves the audio on. */
+    void panic();
+
+    /** The volume starts low each time the app starts. The app does not save it. */
+    void setVolumeDb (float db) noexcept { volumeDb = db; }
+    bool isPlaying() const noexcept { return wantSound.load(); }
 
     /** Finds a device by name. ASIO devices come first. Returns {type, device}. */
     std::pair<juce::String, juce::String> findDevice (const juce::String& name);
     void rescan();
     juce::var describe();
+
+    /** Also resets the peak, so call it from one place only. */
     juce::var meters();
     juce::String summary();
 
@@ -50,7 +65,11 @@ private:
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
     // Shared between the threads.
-    std::atomic<bool> wantTone { false }, running { false }, silent { true };
+    std::atomic<bool> wantSound { false }, running { false }, silent { true };
+    std::atomic<Source> source { Source::tone };
+    std::atomic<int> mood { 0 };
+    std::atomic<bool> off { false }, panicking { false };
+    std::atomic<float> volumeDb { moodfield::MasterStage::startDb };
     std::atomic<float> peak { 0.0f };
     std::atomic<int> lateCallbacks { 0 };
     std::atomic<double> longestGapMs { 0.0 };
@@ -61,7 +80,9 @@ private:
     // Audio thread only.
     moodfield::Fade fade;
     moodfield::TestTone tone;
+    moodfield::DronePreview drone;
     moodfield::SafetyStage safety;
+    moodfield::MasterStage master;
     juce::int64 lastCallback = 0;
     double rate = 0.0;
 };

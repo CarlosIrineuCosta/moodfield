@@ -18,6 +18,10 @@ export interface AudioState {
 export interface Meters {
   running: boolean;
   playing: boolean;
+  source: 'tone' | 'drone';
+  mood: number;
+  off: boolean;
+  volumeDb: number;
   peakDb: number;
   load: number;
   dropouts: number;
@@ -30,7 +34,12 @@ export interface MidiState {
 }
 
 export type Command =
-  | { name: 'state' | 'rescan' | 'start' | 'stop' }
+  | { name: 'state' | 'rescan' | 'stop' }
+  | { name: 'start'; source: 'tone' | 'drone' }
+  | { name: 'mood'; index: number }
+  | { name: 'panic' }
+  | { name: 'off'; value: boolean }
+  | { name: 'volume'; db: number }
   | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };
 
 interface Backend {

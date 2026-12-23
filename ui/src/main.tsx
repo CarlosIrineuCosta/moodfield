@@ -53,6 +53,36 @@ function MidiPanel({ midi }: { midi?: MidiState }) {
   );
 }
 
+function SafetyBar({ meters }: { meters?: Meters }) {
+  const off = meters?.off ?? false;
+  const [dragged, setDragged] = useState<number>();
+  const volume = dragged ?? meters?.volumeDb ?? -60;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ name: 'off', value: true }); };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  return (
+    <section className="safety" aria-label="Safety">
+      <button id="off" className={off ? 'off active' : 'off'} onClick={() => send({ name: 'off', value: !off })}>
+        {off ? 'Audio is off. Turn on' : 'Audio off'}
+      </button>
+      <label className="volume">
+        <span>Master volume</span>
+        <input id="volume" type="range" min={-60} max={0} step={1} value={volume}
+          onChange={(e) => { const db = Number(e.target.value); setDragged(db); send({ name: 'volume', db }); }}
+          onPointerUp={() => setDragged(undefined)} onBlur={() => setDragged(undefined)} />
+        <output>{volume <= -60 ? 'Silent' : `${volume} dB`}</output>
+      </label>
+      <button id="panic" className="plain" onClick={() => send({ name: 'panic' })}>Panic</button>
+    </section>
+  );
+}
+
+const moods = ['Luminous', 'Open', 'Suspended', 'Shadow', 'Veiled'];
+
 function App() {
   const [state, setState] = useState<AudioState>();
   const [meters, setMeters] = useState<Meters>();
@@ -67,7 +97,10 @@ function App() {
   if (!state) return <main><p>Connecting to the audio engine.</p></main>;
 
   const playing = meters?.playing ?? false;
-  const ready = meters?.running ?? false;
+  const ready = (meters?.running ?? false) && !meters?.off;
+  const hint = meters?.off ? 'Audio is off. Use the button at the top to turn it on.'
+    : ready ? 'The drone is louder than the tone. Moods change slowly, one voice at a time.'
+    : 'Choose an output first.';
   const devices = state.types.flatMap((t) =>
     t.devices.map((d) => ({ value: JSON.stringify([t.name, d]), text: `${t.name}: ${d}` })));
   const current = state.device ? JSON.stringify([state.type, state.device]) : '';
@@ -77,6 +110,7 @@ function App() {
 
   return (
     <main>
+      <SafetyBar meters={meters} />
       <header>
         <h1>Moodfield</h1>
         {state.muted && <p className="notice">Muted test mode. No sound reaches the output.</p>}
@@ -98,10 +132,25 @@ function App() {
 
       <section className="tone">
         <div className="light" style={{ opacity: 0.12 + glow * 0.88 }} aria-hidden="true" />
-        <button id="tone" className="main" disabled={!ready} onClick={() => send({ name: playing ? 'stop' : 'start' })}>
-          {playing ? 'Stop test tone' : 'Start test tone'}
-        </button>
-        <p>{ready ? 'A quiet 220 Hz tone at -36 dBFS.' : 'Choose an output first.'}</p>
+        <div className="row">
+          {(['drone', 'tone'] as const).map((source) => {
+            const active = playing && meters?.source === source;
+            const label = source === 'drone' ? 'drone preview' : 'test tone';
+            return (
+              <button key={source} id={source} className="main" disabled={!ready || (playing && !active)}
+                onClick={() => send(active ? { name: 'stop' } : { name: 'start', source })}>
+                {active ? `Stop ${label}` : `Start ${label}`}
+              </button>
+            );
+          })}
+        </div>
+        <div className="row" role="group" aria-label="Mood">
+          {moods.map((mood, index) => (
+            <button key={mood} className="mood" disabled={!ready} aria-pressed={meters?.mood === index}
+              onClick={() => send({ name: 'mood', index })}>{mood}</button>
+          ))}
+        </div>
+        <p>{hint}</p>
       </section>
 
       <MidiPanel midi={midi} />
