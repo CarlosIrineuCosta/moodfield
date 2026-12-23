@@ -1,4 +1,3 @@
-/private/
 /build/
 /build-*/
 /dist/
@@ -9,3 +8,7 @@ sessions/
 *.dll
 *.so
 *.dylib
+
+.env
+.env.*
+!.env.example
