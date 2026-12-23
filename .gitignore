@@ -12,3 +12,12 @@ sessions/
 .env
 .env.*
 !.env.example
+
+# Local tools, caches and app data. Everything stays inside the project folder.
+/.tools/
+/.cache/
+/userdata/
+/ui/dist/
+*.wav
+*.rf64
+*.log
