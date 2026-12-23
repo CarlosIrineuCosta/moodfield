@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.22)
+project(moodfield VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+option(MOODFIELD_BUILD_APP "Build the Windows application" ${WIN32})
+
+enable_testing()
+add_subdirectory(core)
+
+if(MOODFIELD_BUILD_APP)
+    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${CMAKE_SOURCE_DIR}/.tools/nuget" CACHE PATH "WebView2 SDK folder")
+    add_subdirectory(external/JUCE EXCLUDE_FROM_ALL)
+    add_subdirectory(app)
+endif()
