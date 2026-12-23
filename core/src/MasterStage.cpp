@@ -9,7 +9,7 @@ void MasterStage::prepare (double sampleRate) noexcept
 {
     const auto rate = std::max (1.0, sampleRate);
     volumeStep = static_cast<float> (1.0 / (rate * 0.05));
-    gateStep = static_cast<float> (1.0 / (rate * 0.005));
+    closeStep = static_cast<float> (1.0 / (rate * 0.005));
     volume = target;
     gate = 0.0f;
     peak = 0.0f;
@@ -27,7 +27,7 @@ void MasterStage::process (float* const* channels, int numChannels, int numSampl
     for (int i = 0; i < numSamples; ++i)
     {
         volume += std::clamp (target - volume, -volumeStep, volumeStep);
-        gate = std::clamp (gate + (off ? -gateStep : gateStep), 0.0f, 1.0f);
+        gate = std::clamp (gate + (muted ? -closeStep : volumeStep), 0.0f, 1.0f);
         const auto gain = volume * gate;
         for (int c = 0; c < numChannels; ++c)
         {

@@ -54,22 +54,23 @@ function MidiPanel({ midi }: { midi?: MidiState }) {
 }
 
 function SafetyBar({ meters }: { meters?: Meters }) {
-  const off = meters?.off ?? false;
+  const muted = meters?.muted ?? false;
   const [dragged, setDragged] = useState<number>();
   const volume = dragged ?? meters?.volumeDb ?? -60;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ name: 'off', value: true }); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ name: 'mute', value: true }); };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
   return (
     <section className="safety" aria-label="Safety">
-      <button id="off" className={off ? 'off active' : 'off'} onClick={() => send({ name: 'off', value: !off })}>
-        {off ? 'Audio is off. Turn on' : 'Audio off'}
+      <button id="mute" className={muted ? 'mute active' : 'mute'} aria-pressed={muted}
+        onClick={() => send({ name: 'mute', value: !muted })}>
+        {muted ? 'Muted. Unmute' : 'Mute'}
       </button>
-      <label className="volume">
+      <label className="slider">
         <span>Master volume</span>
         <input id="volume" type="range" min={-60} max={0} step={1} value={volume}
           onChange={(e) => { const db = Number(e.target.value); setDragged(db); send({ name: 'volume', db }); }}
@@ -97,10 +98,10 @@ function App() {
   if (!state) return <main><p>Connecting to the audio engine.</p></main>;
 
   const playing = meters?.playing ?? false;
-  const ready = (meters?.running ?? false) && !meters?.off;
-  const hint = meters?.off ? 'Audio is off. Use the button at the top to turn it on.'
-    : ready ? 'The drone is louder than the tone. Moods change slowly, one voice at a time.'
-    : 'Choose an output first.';
+  const ready = meters?.running ?? false;
+  const hint = !ready ? 'Choose an output first.'
+    : meters?.muted ? 'The output is muted. The sound keeps running.'
+    : 'The drone is louder than the tone. Moods change one voice at a time.';
   const devices = state.types.flatMap((t) =>
     t.devices.map((d) => ({ value: JSON.stringify([t.name, d]), text: `${t.name}: ${d}` })));
   const current = state.device ? JSON.stringify([state.type, state.device]) : '';
@@ -113,7 +114,7 @@ function App() {
       <SafetyBar meters={meters} />
       <header>
         <h1>Moodfield</h1>
-        {state.muted && <p className="notice">Muted test mode. No sound reaches the output.</p>}
+        {state.testMode && <p className="notice">Test mode. No sound reaches the output.</p>}
       </header>
 
       <section className="settings" aria-label="Audio device">
@@ -150,6 +151,12 @@ function App() {
               onClick={() => send({ name: 'mood', index })}>{mood}</button>
           ))}
         </div>
+        <label className="slider">
+          <span>Speed</span>
+          <input id="speed" type="range" min={-2} max={3} step={0.25} value={Math.log2(meters?.speed ?? 1)}
+            onChange={(e) => send({ name: 'speed', value: 2 ** Number(e.target.value) })} />
+          <output>{`${Number((meters?.speed ?? 1).toFixed(2))}x`}</output>
+        </label>
         <p>{hint}</p>
       </section>
 

@@ -9,7 +9,7 @@
 - Work natively on Windows. Never use WSL.
 - Keep all output in the project folder: `build/`, `.tools/`, `.cache/`, `userdata/`. Do not write to user folders.
 - Ask before you install software, change a driver or spend money.
-- Tell the owner to turn the volume down before any sound test. Use `--muted` for unattended tests.
+- Tell the owner to turn the volume down before any sound test. Use `--test-mode` for unattended tests.
 - Never allocate, lock or access a file on the audio thread.
 - Do not write presets to the BCR2000.
 - Commit small, working steps. Push to main when the tests pass. Never force-push.

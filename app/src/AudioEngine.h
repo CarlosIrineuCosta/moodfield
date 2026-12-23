@@ -13,8 +13,8 @@
 class AudioEngine final : private juce::AudioIODeviceCallback
 {
 public:
-    /** A muted engine runs the full path but sends silence to the device. Tests use it. */
-    explicit AudioEngine (bool isMuted);
+    /** A test engine runs the full path but sends silence to the device. */
+    explicit AudioEngine (bool isTest);
     ~AudioEngine() override;
 
     juce::String open (const juce::String& type, const juce::String& device, double sampleRate, int bufferSize);
@@ -23,8 +23,9 @@ public:
     void setMood (int index) noexcept { mood = juce::jlimit (0, moodfield::DronePreview::numMoods - 1, index); }
     void stop();
 
-    /** Silences the output in 5 ms and stops the source. Nothing plays until setOff (false). */
-    void setOff (bool shouldBeOff);
+    /** Silences the output in 5 ms. The sound keeps running behind the mute. */
+    void setMuted (bool shouldBeMuted);
+    void setSpeed (float newSpeed) noexcept { speed = newSpeed; }
 
     /** Silences and clears everything that sounds, then leaves the audio on. */
     void panic();
@@ -60,7 +61,7 @@ private:
     double seconds() const;
 
     Manager manager;
-    const bool muted;
+    const bool testMode;
     int xRunsAtStart = 0;
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
@@ -68,7 +69,8 @@ private:
     std::atomic<bool> wantSound { false }, running { false }, silent { true };
     std::atomic<Source> source { Source::tone };
     std::atomic<int> mood { 0 };
-    std::atomic<bool> off { false }, panicking { false };
+    std::atomic<bool> muted { false }, panicking { false };
+    std::atomic<float> speed { 1.0f };
     std::atomic<float> volumeDb { moodfield::MasterStage::startDb };
     std::atomic<float> peak { 0.0f };
     std::atomic<int> lateCallbacks { 0 };

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace moodfield;
@@ -190,7 +191,7 @@ static void masterVolumeIsSmoothAndNeverBoosts()
     CHECK (run (9600).back() == 0.0f);
 }
 
-static void audioOffIsFastAndStaysOff()
+static void muteIsFastAndHolds()
 {
     MasterStage master;
     master.setVolumeDb (0.0f);
@@ -200,7 +201,7 @@ static void audioOffIsFastAndStaysOff()
     master.process (&channel, 1, 4800);
     CHECK (! master.isClosed());
 
-    master.setOff (true);
+    master.setMuted (true);
     std::fill (data.begin(), data.end(), 0.8f);
     master.process (&channel, 1, 48000);
     const auto silentFrom = std::find (data.begin(), data.end(), 0.0f) - data.begin();
@@ -208,10 +209,15 @@ static void audioOffIsFastAndStaysOff()
     CHECK (std::all_of (data.begin() + silentFrom, data.end(), [] (float x) { return x == 0.0f; }));
     CHECK (master.isClosed() && master.lastPeak() > 0.0f);
 
-    master.setVolumeDb (0.0f); // The volume control cannot open the gate.
+    master.setVolumeDb (0.0f); // The volume control does not end the mute.
     std::fill (data.begin(), data.end(), 0.8f);
     master.process (&channel, 1, 4800);
     CHECK (master.lastPeak() == 0.0f);
+
+    master.setMuted (false);
+    std::fill (data.begin(), data.end(), 0.8f);
+    master.process (&channel, 1, 4800);
+    CHECK (data[0] < 0.001f && std::abs (data[4799] - 0.8f) < 1.0e-4f);
 }
 
 static void lowVolumeHoldsARunawaySource()
@@ -244,9 +250,10 @@ static void droneResetIsSilent()
 
 static void droneIsSafeAndSmooth()
 {
-    for (double rate : { 44100.0, 48000.0, 96000.0 })
+    for (auto [rate, speed] : { std::pair { 44100.0, 1.0f }, { 48000.0, 1.0f }, { 96000.0, 0.25f }, { 48000.0, 8.0f } })
     {
         DronePreview drone;
+        drone.setSpeed (speed);
         drone.prepare (rate);
         const auto second = static_cast<int> (rate);
         std::vector<float> left (static_cast<std::size_t> (second)), right (left.size());
@@ -265,11 +272,48 @@ static void droneIsSafeAndSmooth()
                 last = left[i];
             }
         }
-        std::cout << "drone at " << rate << " Hz: peak " << 20.0f * std::log10 (peak) << " dBFS, biggest step " << biggestStep << '\n';
+        std::cout << "drone at " << rate << " Hz, speed " << speed << ": peak " << 20.0f * std::log10 (peak) << " dBFS, biggest step " << biggestStep << '\n';
         CHECK (finite);
         CHECK (peak > 0.05f && peak < 0.5f);
         CHECK (biggestStep < 0.05f);
     }
+}
+
+static int pitchChanges (float speed, std::vector<int>& history)
+{
+    DronePreview drone;
+    drone.setSpeed (speed);
+    drone.prepare (48000.0);
+    std::vector<float> left (480), right (480);
+    std::array<int, DronePreview::numVoices> last {};
+    for (int v = 0; v < DronePreview::numVoices; ++v)
+        last[static_cast<std::size_t> (v)] = drone.voicePitch (v);
+    int changes = 0;
+    for (int block = 0; block < 100 * 60; ++block)
+    {
+        drone.process (left.data(), right.data(), 480);
+        for (int v = 0; v < DronePreview::numVoices; ++v)
+        {
+            const auto pitch = drone.voicePitch (v);
+            if (pitch != last[static_cast<std::size_t> (v)])
+            {
+                ++changes;
+                history.push_back (v * 100 + pitch);
+                last[static_cast<std::size_t> (v)] = pitch;
+            }
+        }
+    }
+    return changes;
+}
+
+static void droneSpeedChangesTheEvolution()
+{
+    std::vector<int> slow, normal, fast, again;
+    const auto a = pitchChanges (0.25f, slow), b = pitchChanges (1.0f, normal), c = pitchChanges (8.0f, fast);
+    pitchChanges (1.0f, again);
+    std::cout << "note changes in one minute: " << a << " slow, " << b << " normal, " << c << " fast\n";
+    CHECK (a < b && b < c && b >= 4);
+    CHECK (normal == again); // The same seed repeats the same movement.
 }
 
 static void droneMovesOnlyVoicesThatDiffer()
@@ -284,7 +328,7 @@ static void droneMovesOnlyVoicesThatDiffer()
 
     drone.setMood (3);
     int mostAtOnce = 0;
-    for (int block = 0; block < 100 * 30; ++block)
+    for (int block = 0; block < 100 * 60; ++block)
     {
         drone.process (left.data(), right.data(), 480);
         pitches (now);
@@ -297,11 +341,10 @@ static void droneMovesOnlyVoicesThatDiffer()
     CHECK (mostAtOnce == 1);
     CHECK (now != start);
 
-    drone.setMood (0);
-    for (int block = 0; block < 100 * 30; ++block)
-        drone.process (left.data(), right.data(), 480);
-    pitches (now);
-    CHECK (now == start);
+    // The voices wander, but only between notes of the mood. The root stays.
+    CHECK (now[0] == 12);
+    for (auto pitch : now)
+        CHECK (pitch % 12 == 0 || pitch % 12 == 2 || pitch % 12 == 3 || pitch % 12 == 7 || pitch % 12 == 10);
 }
 
 static void envOrderIsCorrect()
@@ -332,11 +375,12 @@ int main()
     toneIsQuietAndTuned();
     audioChoiceUsesDriverOffers();
     masterVolumeIsSmoothAndNeverBoosts();
-    audioOffIsFastAndStaysOff();
+    muteIsFastAndHolds();
     lowVolumeHoldsARunawaySource();
     droneResetIsSilent();
     droneIsSafeAndSmooth();
     droneMovesOnlyVoicesThatDiffer();
+    droneSpeedChangesTheEvolution();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";
     return failures == 0 ? 0 : 1;

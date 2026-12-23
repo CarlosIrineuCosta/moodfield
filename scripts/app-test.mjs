@@ -1,7 +1,7 @@
-// Drives the real app through its screen in muted mode. No sound reaches the output.
+// Drives the real app through its screen in test mode. No sound reaches the output.
 // Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png]
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,9 +11,12 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const data = join(root, '.cache', 'app-test');
 rmSync(data, { recursive: true, force: true });
 mkdirSync(data, { recursive: true });
+// Open the test window where the player keeps the app.
+const place = join(root, 'userdata', 'window.txt');
+if (existsSync(place)) copyFileSync(place, join(data, 'window.txt'));
 
 const port = 9333;
-const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--muted', '--inject-midi'], {
+const app = spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi'], {
   cwd: data,
   env: {
     ...process.env,
@@ -130,20 +133,26 @@ try {
 
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await sleep(300);
-  check((await peak()) === -Infinity, 'the Escape key turns the audio off');
-  check(await run(`${drone}.disabled && ${button}.disabled`), 'nothing can start while the audio is off');
-  await run(`document.querySelector('#off').click()`);
-  await sleep(400);
-  check((await peak()) === -Infinity, 'turning the audio on does not restart the sound');
-  await run(`${drone}.click()`);
-  await sleep(4000);
-  check((await peak()) > -60, 'the drone starts again');
-  await run(`document.querySelector('#off').click()`);
+  await peak();
+  check((await peak()) === -Infinity, 'the Escape key mutes');
+  check(await run(`${drone}.textContent.startsWith('Stop')`), 'the drone keeps running behind the mute');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await sleep(300);
-  check((await peak()) === -Infinity, 'the Audio Off button turns the audio off');
-  await run(`document.querySelector('#off').click()`);
-  await run(`${drone}.click()`);
-  await sleep(3000);
+  check((await peak()) === -Infinity, 'a second Escape does not unmute');
+  await run(`document.querySelector('#mute').click()`);
+  await sleep(500);
+  check((await peak()) > -60, 'the sound returns after unmute');
+  await run(`document.querySelector('#mute').click()`);
+  await sleep(400);
+  check((await peak()) === -Infinity, 'the Mute button mutes');
+  await run(`document.querySelector('#mute').click()`);
+  await run(`(() => {
+    const slider = document.querySelector('#speed');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, 3);
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  check(await until(`document.querySelector('.tone output').textContent === '8x'`), 'the speed control works');
+  await sleep(1000);
   await run(`document.querySelector('#panic').click()`);
   await sleep(300);
   check((await peak()) === -Infinity, 'Panic silences the drone and its reverb');

@@ -97,8 +97,10 @@ void MainView::handleCommand (const var& command)
         engine.start (command["source"].toString() == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
     else if (name == "stop")
         engine.stop();
-    else if (name == "off")
-        engine.setOff ((bool) command["value"]);
+    else if (name == "mute")
+        engine.setMuted ((bool) command["value"]);
+    else if (name == "speed")
+        engine.setSpeed ((float) (double) command["value"]);
     else if (name == "panic")
         engine.panic();
     else if (name == "volume")

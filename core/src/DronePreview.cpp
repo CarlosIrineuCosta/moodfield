@@ -8,6 +8,7 @@
 namespace moodfield
 {
 static constexpr double lowestD = 36.7081; // D1 in Hz
+static constexpr std::array layerOctave { 12, 24, 36, 36 };
 
 static std::span<const int> moodIntervals (int mood) noexcept
 {
@@ -29,7 +30,7 @@ static std::span<const int> moodIntervals (int mood) noexcept
 void DronePreview::prepare (double sampleRate)
 {
     rate = std::max (8000.0, sampleRate);
-    gainStep = static_cast<float> (1.0 / (rate * 3.0)); // A voice fades over 3 seconds.
+    setSpeed (speed);
 
     for (int i = 0; i <= tableSize; ++i)
     {
@@ -69,6 +70,7 @@ void DronePreview::reset() noexcept
         line.damped = 0.0f;
     }
 
+    seed = 1;
     samplesToNextMove = 0;
     chooseTargets();
     for (std::size_t i = 0; i < voices.size(); ++i)
@@ -91,16 +93,58 @@ void DronePreview::setMood (int index) noexcept
     }
 }
 
+void DronePreview::setSpeed (float newSpeed) noexcept
+{
+    speed = std::isfinite (newSpeed) ? std::clamp (newSpeed, 0.25f, 8.0f) : 1.0f;
+    gainStep = static_cast<float> (speed / (rate * 3.0)); // A voice fades over 3 seconds at normal speed.
+}
+
+std::uint32_t DronePreview::random() noexcept
+{
+    seed = seed * 1664525u + 1013904223u;
+    return seed >> 16;
+}
+
+void DronePreview::startNextMove() noexcept
+{
+    const auto moving = std::any_of (voices.begin(), voices.end(), [] (const Voice& v) { return v.leaving; });
+    const auto waiting = std::find_if (voices.begin(), voices.end(), [] (const Voice& v) { return ! v.leaving && v.target != v.pitch; });
+
+    // First finish a change of mood. Then let one voice wander to another note of the mood.
+    if (waiting != voices.end())
+    {
+        waiting->leaving = true;
+        samplesToNextMove = static_cast<int> (rate * 1.5 / speed);
+        return;
+    }
+
+    samplesToNextMove = static_cast<int> (rate * 5.0 / speed);
+    if (moving)
+        return;
+
+    const auto notes = moodIntervals (mood);
+    for (int attempt = 0; attempt < 16; ++attempt)
+    {
+        const auto index = 1 + random() % (numVoices - 1); // Voice 0 keeps the root.
+        const auto target = layerOctave[index / voicesPerLayer] + notes[random() % notes.size()];
+        if (std::none_of (voices.begin(), voices.end(), [target] (const Voice& v) { return v.target == target; }))
+        {
+            voices[index].target = target;
+            voices[index].leaving = true;
+            return;
+        }
+    }
+}
+
 void DronePreview::chooseTargets() noexcept
 {
     const auto notes = moodIntervals (mood);
     const auto size = static_cast<int> (notes.size());
 
     // The first voice of each layer picks low chord notes and the second voice picks high ones.
-    constexpr std::array octave { 12, 24, 36, 36 };
     for (int layer = 0; layer < numLayers; ++layer)
     {
-        const auto base = octave[static_cast<std::size_t> (layer)];
+        const auto base = layerOctave[static_cast<std::size_t> (layer)];
         const auto first = layer == 0 ? 0 : layer % size;
         const auto second = layer == 0 ? size - (size > 3 && notes[static_cast<std::size_t> (size - 1)] == 10 ? 2 : 1) : (layer + 2) % size;
         voices[static_cast<std::size_t> (layer * 2)].target = base + notes[static_cast<std::size_t> (first)];
@@ -132,17 +176,12 @@ void DronePreview::process (float* left, float* right, int numSamples) noexcept
     {
         // Start one move at a time, so that the harmony drifts.
         if (--samplesToNextMove <= 0)
-        {
-            samplesToNextMove = static_cast<int> (rate * 1.5);
-            const auto next = std::find_if (voices.begin(), voices.end(), [] (const Voice& v) { return ! v.leaving && v.target != v.pitch; });
-            if (next != voices.end())
-                next->leaving = true;
-        }
+            startNextMove();
 
         float dryL = 0.0f, dryR = 0.0f;
         for (std::size_t layer = 0; layer < numLayers; ++layer)
         {
-            cycle[layer] += cycleStep[layer];
+            cycle[layer] += cycleStep[layer] * speed;
             if (cycle[layer] >= 1.0f)
                 cycle[layer] -= 1.0f;
 

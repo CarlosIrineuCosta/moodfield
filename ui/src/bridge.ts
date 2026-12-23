@@ -11,7 +11,7 @@ export interface AudioState {
   bits?: number;
   rates?: number[];
   buffers?: number[];
-  muted: boolean;
+  testMode: boolean;
   error: string;
 }
 
@@ -20,7 +20,8 @@ export interface Meters {
   playing: boolean;
   source: 'tone' | 'drone';
   mood: number;
-  off: boolean;
+  muted: boolean;
+  speed: number;
   volumeDb: number;
   peakDb: number;
   load: number;
@@ -38,7 +39,8 @@ export type Command =
   | { name: 'start'; source: 'tone' | 'drone' }
   | { name: 'mood'; index: number }
   | { name: 'panic' }
-  | { name: 'off'; value: boolean }
+  | { name: 'mute'; value: boolean }
+  | { name: 'speed'; value: number }
   | { name: 'volume'; db: number }
   | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };
 

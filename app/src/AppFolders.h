@@ -12,6 +12,7 @@ struct AppFolders
     juce::File data;
 
     juce::File settingsFile() const { return data.getChildFile ("settings.json"); }
+    juce::File windowFile() const   { return data.getChildFile ("window.txt"); }
     juce::File logFile() const      { return data.getChildFile ("logs/moodfield.log"); }
     juce::File webView() const      { return data.getChildFile ("webview2"); }
 };

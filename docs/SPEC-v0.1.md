@@ -40,7 +40,7 @@ Keep the clone and the build on a local disk. Do not build on a network share.
 Layer 1..4:  VST3 instrument -> insert effect -> level/pan -+-> master bus
                                                            +-> shared send
 Shared send: VST3 effect (delay or reverb) ----------------> master bus
-Master bus:  safety limiter -> master volume -> Audio Off gate -> ASIO outputs 1-2
+Master bus:  safety limiter -> master volume -> mute -> ASIO outputs 1-2
 ```
 
 ### Repository layout
@@ -74,9 +74,9 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 - [ ] Show a React page in the WebView. Bundle all assets locally, including the Montserrat and Roboto fonts.
 - [ ] Add a master safety stage: replace NaN and infinite samples with silence, then limit the output to -1 dBFS.
 - [ ] Fade in over 50 ms when audio starts and fade out when it stops.
-- [ ] Always show a master volume, an Audio Off button and a Panic button. The owner added this on 23 December 2026.
+- [ ] Always show a master volume, a Mute button and a Panic button. The owner added this on 23 December 2026.
 - [ ] Put the master volume after the limiter, so that it also holds down a source that has run away. It can only reduce the level. It starts at -20 dB each time the app starts.
-- [ ] Audio Off silences the output in 5 ms and stays off until the player turns it on. The Escape key does the same.
+- [ ] Mute silences the output in 5 ms. The sound keeps running behind it. Only the player can end the mute. The Escape key mutes and never unmutes.
 - [ ] Panic silences and clears all sources. From M1 it also sends note-off, sustain-off and all-sound-off to every hosted instrument.
 
 **Gate M0:** A UI button starts and stops a quiet test tone through the Scarlett for 10 minutes with no dropout. `core-tests` passes on Windows, and on Linux through CI.
@@ -121,11 +121,12 @@ Default roles, assigned by MIDI learn:
 |---|---|
 | 8 push encoders | Mood, Root, Drift, Tuning, Density, Motion, Space, Master |
 | 4 encoders | Level of layers 1 to 4 |
+| 1 encoder | Speed |
 | 4 buttons | Hold layers 1 to 4 |
 | 4 buttons | Freeze layers 1 to 4 |
 | 1 button | Record |
 
-**Gate M2:** All 12 encoders control their parameters, and their LED rings follow changes made on the screen. Reconnection works without restarting the app.
+**Gate M2:** All 13 encoders control their parameters, and their LED rings follow changes made on the screen. Reconnection works without restarting the app.
 
 ### M3: moods and four layers
 
@@ -166,6 +167,8 @@ scheduler:
 
 - [ ] Hold stops a layer from receiving new targets. Releasing hold queues the current targets.
 - [ ] Tuning runs from pure ratios (0.0) through equal temperament (0.5) to equal temperament with voice detune up to 12 cents (1.0). It applies in MPE mode only. Show it as unavailable for crossfade layers.
+- [ ] Add a Speed control for the whole field. It scales the modulation cycles, the fades and the time between note changes. The owner asked for it after the drone preview.
+- [ ] Let voices wander slowly between the notes of the current mood, one at a time. Hold stops this too.
 - [ ] Give each layer a repeating modulation cycle. Default lengths are 17, 23, 29 and 37 seconds. All four align again after about 116 hours.
 - [ ] Let the user assign each layer's cycle to its level and to one learned plugin parameter. Motion sets the depth of all four.
 - [ ] Use a seeded random generator, so that a session can repeat its modulation.
@@ -218,7 +221,7 @@ The AI driver plays the instrument by moving controls. It does not generate audi
 - [ ] Use a dark field with four light sources, one per layer. Loudness controls brightness.
 - [ ] Draw each layer's cycle as an orbit of a different length.
 - [ ] Draw the five moods as a map, with a marker for the current position.
-- [ ] Show a strip with the 12 encoder values and names, the hold, freeze and record states, and the audio load.
+- [ ] Show a strip with the 13 encoder values and names, the hold, freeze and record states, and the audio load.
 - [ ] Make every control usable with a mouse, so that the app works without the BCR2000.
 - [ ] Send meter data to the UI at no more than 30 updates per second.
 - [ ] The UI must not affect audio. Closing or reloading the WebView must leave the sound running.

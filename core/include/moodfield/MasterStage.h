@@ -2,7 +2,7 @@
 
 namespace moodfield
 {
-/** Master volume and the Audio Off gate. It runs after the limiter, so a low volume
+/** Master volume and mute. It runs after the limiter, so a low volume
     also holds down a source that has run away. It can only reduce the level.
     It never allocates and never locks. */
 class MasterStage
@@ -14,17 +14,17 @@ public:
     void prepare (double sampleRate) noexcept;
     void setVolumeDb (float db) noexcept;
 
-    /** Closes the gate in 5 ms. */
-    void setOff (bool shouldBeOff) noexcept { off = shouldBeOff; }
-    bool isClosed() const noexcept { return off && gate <= 0.0f; }
+    /** Mutes in 5 ms and opens again in 50 ms. */
+    void setMuted (bool shouldBeMuted) noexcept { muted = shouldBeMuted; }
+    bool isClosed() const noexcept { return muted && gate <= 0.0f; }
 
     void process (float* const* channels, int numChannels, int numSamples) noexcept;
     float lastPeak() const noexcept { return peak; }
 
 private:
     float volume = 0.0f, target = 0.0f, volumeStep = 1.0f;
-    float gate = 0.0f, gateStep = 1.0f;
+    float gate = 0.0f, closeStep = 1.0f;
     float peak = 0.0f;
-    bool off = false;
+    bool muted = false;
 };
 }

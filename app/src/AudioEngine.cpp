@@ -12,7 +12,7 @@ void AudioEngine::Manager::createAudioDeviceTypes (OwnedArray<AudioIODeviceType>
             types.add (type);
 }
 
-AudioEngine::AudioEngine (bool isMuted) : muted (isMuted)
+AudioEngine::AudioEngine (bool isTest) : testMode (isTest)
 {
     manager.getAvailableDeviceTypes(); // Scans the names. It does not open a device.
     manager.addAudioCallback (this);
@@ -85,7 +85,7 @@ String AudioEngine::open (const String& type, const String& device, double sampl
 void AudioEngine::start (Source newSource)
 {
     // The old sound must fade out before the source can change.
-    if (! running || off || panicking || wantSound || (! silent && newSource != source))
+    if (! running || panicking || wantSound || (! silent && newSource != source))
         return;
 
     source = newSource;
@@ -103,13 +103,10 @@ void AudioEngine::stop()
         stoppedAt = Time::getMillisecondCounter();
 }
 
-void AudioEngine::setOff (bool shouldBeOff)
+void AudioEngine::setMuted (bool shouldBeMuted)
 {
-    if (shouldBeOff == off)
-        return;
-    off = shouldBeOff; // First, so that the gate closes at once.
-    stop();
-    Logger::writeToLog (shouldBeOff ? "Audio off" : "Audio on");
+    if (muted.exchange (shouldBeMuted) != shouldBeMuted)
+        Logger::writeToLog (shouldBeMuted ? "Mute on" : "Mute off");
 }
 
 void AudioEngine::panic()
@@ -149,7 +146,7 @@ var AudioEngine::describe()
         types.add (var (item));
     }
     root->setProperty ("types", types);
-    root->setProperty ("muted", muted);
+    root->setProperty ("testMode", testMode);
 
     if (auto* device = manager.getCurrentAudioDevice())
     {
@@ -175,7 +172,8 @@ var AudioEngine::meters()
     root->setProperty ("playing", wantSound.load());
     root->setProperty ("source", source.load() == Source::drone ? "drone" : "tone");
     root->setProperty ("mood", mood.load());
-    root->setProperty ("off", off.load());
+    root->setProperty ("muted", muted.load());
+    root->setProperty ("speed", speed.load());
     root->setProperty ("volumeDb", volumeDb.load());
     root->setProperty ("peakDb", Decibels::gainToDecibels (peak.exchange (0.0f), -100.0f));
     root->setProperty ("load", manager.getCpuUsage() * 100.0);
@@ -192,7 +190,7 @@ String AudioEngine::summary()
          + " late-callbacks=" + String (lateCallbacks.load())
          + " longest-gap-ms=" + String (longestGapMs.load(), 1)
          + " bad-samples=" + String (badSamples.load())
-         + (muted ? " muted" : "");
+         + (testMode ? " test-mode" : "");
 }
 
 void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
@@ -253,6 +251,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     fade.setOpen (wanted);
     const auto useDrone = source.load() == Source::drone;
     drone.setMood (mood.load());
+    drone.setSpeed (speed.load());
     for (int i = 0; i < numSamples; ++i)
     {
         const auto gain = fade.next();
@@ -272,7 +271,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
 
     const auto clearing = panicking.load();
     master.setVolumeDb (volumeDb.load());
-    master.setOff (off.load() || clearing);
+    master.setMuted (muted.load() || clearing);
     master.process (outputs, numOutputs, numSamples);
     if (master.isClosed() && ! wanted)
     {
@@ -291,7 +290,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     if (! wanted && fade.isSilent())
         silent = true;
 
-    if (muted)
+    if (testMode)
         for (int c = 0; c < numOutputs; ++c)
             if (outputs[c] != nullptr)
                 FloatVectorOperations::clear (outputs[c], numSamples);

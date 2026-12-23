@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace moodfield
@@ -21,6 +22,9 @@ public:
     /** Stops every voice and clears the reverb at once. Safe on the audio thread. */
     void reset() noexcept;
     void setMood (int index) noexcept;
+
+    /** 1 is normal. It scales the cycles, the fades and the note changes. */
+    void setSpeed (float newSpeed) noexcept;
     void process (float* left, float* right, int numSamples) noexcept;
 
     /** The pitch of a voice in semitones above the lowest D. Tests use it. */
@@ -44,6 +48,8 @@ private:
     };
 
     void chooseTargets() noexcept;
+    void startNextMove() noexcept;
+    std::uint32_t random() noexcept;
     void setPitch (Voice&, int pitch) noexcept;
     float read (const std::array<float, tableSize + 1>& table, float phase) const noexcept;
 
@@ -51,6 +57,8 @@ private:
     int mood = 0;
     int samplesToNextMove = 0;
     float gainStep = 0.0f;
+    float speed = 1.0f;
+    std::uint32_t seed = 1;
     std::array<float, tableSize + 1> soft {}, bright {};
     std::array<Voice, numVoices> voices {};
     std::array<float, numLayers> cycle {}, cycleStep {};

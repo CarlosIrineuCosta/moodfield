@@ -19,7 +19,7 @@ public:
         logger = std::make_unique<juce::FileLogger> (folders.logFile(), "Moodfield " + getApplicationVersion(), 1024 * 1024);
         juce::Logger::setCurrentLogger (logger.get());
 
-        engine = std::make_unique<AudioEngine> (arguments.contains ("--muted"));
+        engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"));
         midi = std::make_unique<MidiMonitor>();
         window = std::make_unique<Window> (*engine, *midi, folders);
 
@@ -43,17 +43,24 @@ private:
     struct Window final : juce::DocumentWindow
     {
         Window (AudioEngine& engine, MidiMonitor& midi, const AppFolders& folders)
-            : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons)
+            : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons),
+              positionFile (folders.windowFile())
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new MainView (engine, midi, folders), false);
             setResizable (true, false);
             setResizeLimits (560, 520, 8000, 8000);
-            centreWithSize (900, 880);
+            if (! restoreWindowStateFromString (positionFile.loadFileAsString()))
+                centreWithSize (900, 880);
             setVisible (true);
         }
 
+        // The window opens again on the same monitor.
+        ~Window() override { positionFile.replaceWithText (getWindowStateAsString()); }
+
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+
+        const juce::File positionFile;
     };
 
     AppFolders folders;
