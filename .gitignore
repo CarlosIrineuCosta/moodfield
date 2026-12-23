@@ -1,0 +1,11 @@
+/private/
+/build/
+/build-*/
+/dist/
+node_modules/
+recordings/
+sessions/
+*.vst3
+*.dll
+*.so
+*.dylib
