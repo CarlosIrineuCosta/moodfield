@@ -1,0 +1,34 @@
+juce_add_gui_app(moodfield
+    PRODUCT_NAME "Moodfield"
+    COMPANY_NAME "Moodfield"
+    NEEDS_WEBVIEW2 TRUE)
+
+file(GLOB MOODFIELD_UI_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ui/dist/*")
+if(NOT MOODFIELD_UI_FILES)
+    message(FATAL_ERROR "The screen is not built. Run scripts/build.ps1 first.")
+endif()
+juce_add_binary_data(moodfield-ui NAMESPACE UiData HEADER_NAME UiData.h SOURCES ${MOODFIELD_UI_FILES})
+
+target_sources(moodfield PRIVATE
+    src/AppFolders.cpp
+    src/AudioEngine.cpp
+    src/Main.cpp
+    src/MainView.cpp)
+
+target_compile_definitions(moodfield PRIVATE
+    JUCE_ASIO=1
+    JUCE_DIRECTSOUND=0
+    JUCE_WASAPI=1
+    JUCE_WEB_BROWSER=1
+    JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
+    JUCE_USE_CURL=0
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:moodfield,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:moodfield,JUCE_VERSION>")
+
+target_link_libraries(moodfield PRIVATE
+    moodfield-core
+    moodfield-ui
+    juce::juce_audio_devices
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)

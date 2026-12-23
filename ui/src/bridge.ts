@@ -1,0 +1,44 @@
+import '../../external/JUCE/modules/juce_gui_extra/native/typescript/webview-interop/dist/index.js';
+
+export interface DeviceType { name: string; devices: string[] }
+
+export interface AudioState {
+  types: DeviceType[];
+  type?: string;
+  device?: string;
+  rate?: number;
+  buffer?: number;
+  bits?: number;
+  rates?: number[];
+  buffers?: number[];
+  muted: boolean;
+  error: string;
+}
+
+export interface Meters {
+  running: boolean;
+  playing: boolean;
+  peakDb: number;
+  load: number;
+  dropouts: number;
+  seconds: number;
+}
+
+export type Command =
+  | { name: 'state' | 'rescan' | 'start' | 'stop' }
+  | { name: 'open'; type: string; device: string; rate?: number; buffer?: number };
+
+interface Backend {
+  addEventListener(id: string, listener: (payload: never) => void): unknown;
+  removeEventListener(token: unknown): void;
+  emitEvent(id: string, payload: unknown): void;
+}
+
+const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE__.backend;
+
+export const send = (command: Command) => backend.emitEvent('command', command);
+
+export function listen<T>(id: 'state' | 'meters', listener: (payload: T) => void): () => void {
+  const token = backend.addEventListener(id, listener as (payload: never) => void);
+  return () => backend.removeEventListener(token);
+}
