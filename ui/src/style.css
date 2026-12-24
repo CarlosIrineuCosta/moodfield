@@ -21,7 +21,7 @@ input[type='text'], input[type='search'] { width: 100%; }
 
 /* The lit bar. */
 .bar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 30px; padding: 0 9px; overflow: hidden; background: var(--tf-ground); border: 1px solid var(--tf-line); border-radius: var(--tf-radius); text-align: left; }
-.bar i { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--tf-accent) 30%, var(--tf-ground)); border-right: 2px solid var(--tf-accent); }
+.bar i { position: absolute; inset: 0 auto 0 0; background: var(--tf-fader); border-right: 2px solid var(--tf-fader-edge); }
 .bar span, .bar output { position: relative; white-space: nowrap; }
 .bar span { overflow: hidden; text-overflow: ellipsis; }
 .bar output { font-variant-numeric: tabular-nums; }
@@ -29,7 +29,7 @@ input[type='text'], input[type='search'] { width: 100%; }
 .bar input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .bar input:disabled { cursor: default; }
 .bar[data-live] { border-color: var(--tf-accent); box-shadow: 0 0 0 1px var(--tf-accent), 0 0 14px color-mix(in srgb, var(--tf-accent) 60%, transparent); }
-.bar[data-live] i { background: color-mix(in srgb, var(--tf-accent) 46%, var(--tf-ground)); }
+.bar[data-live] i { background: color-mix(in srgb, var(--tf-fader) 75%, var(--tf-fader-edge)); }
 
 .top { position: sticky; top: 0; z-index: 5; padding: 10px 20px 8px; background: var(--tf-panel); border-bottom: 1px solid var(--tf-line); }
 .top-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tf-gap); max-width: 1520px; margin: 0 auto 8px; }
@@ -68,7 +68,7 @@ input[type='text'], input[type='search'] { width: 100%; }
 .menu-item { padding: 7px 10px; border-radius: 4px; cursor: pointer; outline: none; }
 .menu-item[data-highlighted] { background: var(--tf-accent); color: var(--tf-on-accent); }
 
-.session { display: grid; grid-template-columns: 1fr auto minmax(180px, 260px); gap: var(--tf-gap); }
+.session { display: grid; grid-template-columns: 1fr auto minmax(180px, 260px) auto; gap: var(--tf-gap); }
 .tracks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .strip { display: grid; gap: 7px; align-content: start; min-width: 0; padding: 10px; background: var(--tf-panel); border: 1px solid var(--tf-line); border-radius: 8px; }
 .strip.selected { border-color: var(--tf-accent); }
@@ -131,11 +131,16 @@ input[type='text'], input[type='search'] { width: 100%; }
 .messages li:first-child { color: var(--tf-ink); }
 
 .piano-area .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tf-gap); }
-.piano { display: flex; height: 110px; margin: 8px 0; touch-action: none; user-select: none; }
+#save-midi span { font-variant-numeric: tabular-nums; }
+.mode { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.track-sign { display: inline-grid; place-items: center; width: 16px; height: 15px; border-radius: 3px; color: var(--tf-on-track); font: 500 11px/1 Roboto, sans-serif; font-style: normal; }
+.piano { display: flex; height: 126px; margin: 8px 0; touch-action: none; user-select: none; }
 .piano button { min-width: 0; min-height: 0; padding: 0 0 6px; border-radius: 0 0 4px 4px; font-size: 11px; }
 .piano .white { flex: 1; display: flex; align-items: flex-end; justify-content: center; background: #dfe1e5; border: 1px solid #16181b; color: #3a3f4b; }
-.piano .black { z-index: 1; flex: 0 0 1.6%; height: 64%; margin: 0 -0.8%; background: #16181b; border: 1px solid #16181b; }
-.piano button.on { background: var(--tf-accent); }
+.piano .black { z-index: 1; flex: 0 0 1.5%; height: 62%; margin: 0 -0.75%; background: #16181b; border: 1px solid #16181b; }
+.piano button { position: relative; }
+.piano .line { position: absolute; left: 1px; right: 1px; height: 15px; pointer-events: none; }
+.piano .line .track-sign { width: 100%; }
 #octave { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
 .keys-hint { font-size: 13px; }
 .readout { display: grid; grid-template-columns: repeat(4, 1fr); margin: 18px 0 0; padding-top: 12px; border-top: 1px solid var(--tf-line); }

@@ -12,13 +12,16 @@ export interface AudioState {
   rates?: number[];
   buffers?: number[];
   testMode: boolean;
+  modes: Mode[];
   error: string;
 }
 
-export type Notes = 'chord' | 'bass' | 'melody' | 'single' | 'one' | 'keys';
+/** What a track can play. The app sends the list, so a new mode needs no change here. */
+export interface Mode { id: string; text: string; density: boolean; length: boolean; styleLabel: string; styles: string[] }
 
 export interface TrackMeters {
-  notes: Notes;
+  notes: string;
+  style: number;
   mute: boolean;
   solo: boolean;
   level: number;
@@ -41,6 +44,8 @@ export interface Meters {
   tracks: TrackMeters[];
   muted: boolean;
   speed: number;
+  tempo: number; // BPM, for the plugins.
+  takeSeconds: number; // What Save MIDI would write.
   volumeDb: number;
   peakDb: number;
   mixDb: number[]; // Left and right, before the limiter.
@@ -73,6 +78,7 @@ export interface RackState {
   masterMissing: string[];
   loading: string;
   error: string;
+  notice: string;
   session: string;
   sessions: string[];
 }
@@ -94,12 +100,13 @@ export type Command =
   | { name: 'learnSpace' | 'selectTrack'; track: number }
   | { name: 'retryPlugin'; file: string }
   | { name: 'mute'; value: boolean }
-  | { name: 'track'; track: number; key: 'notes'; value: Notes }
+  | { name: 'track'; track: number; key: 'notes'; value: string }
+  | { name: 'track'; track: number; key: 'style'; value: number }
   | { name: 'track'; track: number; key: 'mute' | 'solo'; value: boolean }
   | { name: 'track'; track: number; key: 'level' | 'pan' | 'space' | 'movement' | 'brightness' | 'density' | 'length'; value: number }
   | { name: 'saveSession' | 'openSession'; session: string }
   | { name: 'key'; track: number; note: number; down: boolean }
-  | { name: 'nextChord' }
+  | { name: 'nextChord' | 'saveMidi' }
   | { name: 'sound'; track: number; sound: string }
   | { name: 'learn'; control: number; all: boolean }
   | { name: 'skipLearn' | 'stopLearn' }
@@ -118,7 +125,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls' | 'moved', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls' | 'moved' | 'schemes', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

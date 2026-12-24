@@ -1,6 +1,7 @@
 #include <moodfield/AudioChoice.h>
 #include <moodfield/ChordWalk.h>
 #include <moodfield/ControlMap.h>
+#include <moodfield/CounterMelody.h>
 #include <moodfield/DronePreview.h>
 #include <moodfield/EnvConfig.h>
 #include <moodfield/Fade.h>
@@ -8,7 +9,9 @@
 #include <moodfield/MasterStage.h>
 #include <moodfield/NoteWeaver.h>
 #include <moodfield/Parts.h>
+#include <moodfield/RunningLine.h>
 #include <moodfield/SafetyStage.h>
+#include <moodfield/StepClock.h>
 #include <moodfield/TestTone.h>
 #include <moodfield/ToneMotion.h>
 
@@ -811,8 +814,151 @@ static void envOrderIsCorrect()
     CHECK (! config.addFile ("this-file-does-not-exist.env"));
 }
 
+static void clockKeepsPluginsInStep()
+{
+    for (float speed : { 0.25f, 0.5f, 0.84f, 1.0f, 1.41f, 2.0f, 5.7f, 8.0f })
+    {
+        StepClock clock;
+        clock.prepare (48000.0);
+        std::int64_t ticks = 0;
+        int wrong = 0;
+        for (int block = 0; block < 9000; ++block)
+        {
+            clock.process (speed, 512);
+            clock.eachTick (4, [&] (std::int64_t tick, int sample) { wrong += tick != ticks++ || sample < 0 || sample >= 512; });
+        }
+        CHECK (wrong == 0);
+        CHECK (std::abs (static_cast<double> (ticks) - 9000 * 512 / 48000.0 * speed / 0.6 * 4) < 2.0);
+        CHECK (clock.tempo() >= 70.0 && clock.tempo() < 140.0);
+        const auto beatsPerStep = std::log2 (clock.beats() / clock.steps());
+        CHECK (std::abs (beatsPerStep - std::round (beatsPerStep)) < 1.0e-6); // Half, one, two or four beats.
+    }
+}
+
+/** Runs a line through the weaver for ten minutes, with all moods, and looks at every note. */
+static void runningLinesFollowTheHarmony()
+{
+    for (auto kind : { RunningLine::Kind::arpeggio, RunningLine::Kind::rhythm })
+        for (int style = 0; style < 4; ++style)
+            for (float density : { 0.0f, 0.5f, 1.0f })
+            {
+                ChordWalk walk;
+                walk.prepare (48000.0);
+                StepClock clock;
+                clock.prepare (48000.0);
+                RunningLine line;
+                line.prepare (1);
+                line.setKind (kind);
+                line.setStyle (style);
+                line.setDensity (density);
+                line.setSeconds (0.1f);
+                NoteWeaver weaver;
+                int starts = 0, wrong = 0, order = 0, sounding = 0, onBeat = 0;
+                std::vector<int> pitches;
+                for (int block = 0; block < 48000 * 600 / 512; ++block)
+                {
+                    if (block % 1100 == 0)
+                        walk.setMood (block / 1100 % ChordWalk::numMoods);
+                    walk.process (512);
+                    clock.process (1.0f, 512);
+                    line.process (walk.notes(), {}, clock, 48000.0, 512);
+                    int before = 0;
+                    for (const auto& event : weaver.play (line.events()))
+                    {
+                        order += event.sample < before || event.sample >= 512;
+                        before = event.sample;
+                        sounding += event.on ? 1 : -1;
+                        order += sounding < 0 || sounding > 1;
+                        if (! event.on)
+                            continue;
+                        ++starts;
+                        pitches.push_back (event.note);
+                        const auto steps = clock.steps() + event.sample / 48000.0 / 0.6;
+                        onBeat += std::abs (steps - std::round (steps)) < 0.001;
+                        for (auto c : walk.notes())
+                        {
+                            const auto distance = std::abs (event.note - c);
+                            wrong += distance != 0 && (distance < 3 || distance % 12 == 1 || distance % 12 == 11);
+                        }
+                    }
+                }
+                std::sort (pitches.begin(), pitches.end());
+                const auto range = std::unique (pitches.begin(), pitches.end()) - pitches.begin();
+                if (kind == RunningLine::Kind::rhythm && style < 3)
+                    CHECK (pitches[static_cast<std::size_t> (range) - 1] <= 45); // Only the bass of the chord.
+                if (kind == RunningLine::Kind::arpeggio)
+                    CHECK (range > 8);
+                CHECK (wrong == 0 && order == 0);
+                CHECK (starts >= 400 && starts <= 8100);
+                if (kind == RunningLine::Kind::rhythm && (style == RunningLine::rolling || (style == RunningLine::offBeat && density < 0.4f)))
+                    CHECK (onBeat == 0);
+                weaver.releaseAll();
+                for (int note = 0; note < 128; ++note)
+                    CHECK (! weaver.isSounding (note));
+            }
+}
+
+static void secondMelodyKeepsItsPlace()
+{
+    for (int relation = 0; relation < CounterMelody::numRelations; ++relation)
+        for (float density : { 0.0f, 0.5f, 1.0f })
+        {
+            ChordWalk walk;
+            walk.prepare (48000.0);
+            LoopMelody first;
+            first.prepare (48000.0, 2);
+            CounterMelody second;
+            second.prepare (48000.0, 3);
+            second.setRelation (relation);
+            second.setDensity (density);
+            int starts = 0, wrongSide = 0, clash = 0, jumps = 0, contrary = 0, along = 0, last = -1, lastPitch = -1;
+            int leadBefore = -1, leadNow = -1;
+            std::uint32_t heard = 0;
+            for (int block = 0; block < 100 * 1200; ++block)
+            {
+                if (block % 1100 == 0)
+                    walk.setMood (block / 1100 % ChordWalk::numMoods);
+                walk.process (480);
+                const std::array mine { second.note() };
+                first.process (walk.notes(), mine, 1.0f, 480);
+                const auto lead = first.lead();
+                if (lead.starts != heard)
+                {
+                    heard = lead.starts;
+                    leadBefore = leadNow;
+                    leadNow = lead.note;
+                }
+                second.process (walk.notes(), first.notes(), lead, 1.0f, 480);
+                const auto note = second.note();
+                if (note >= 0)
+                {
+                    wrongSide += lead.highest >= 0 && ((relation == CounterMelody::higher && note <= lead.highest) || (relation == CounterMelody::lower && note >= lead.lowest));
+                    for (auto c : walk.notes())   clash += std::abs (note - c) % 12 == 1 || std::abs (note - c) % 12 == 11;
+                    for (auto c : first.notes())  clash += c >= 0 && (std::abs (note - c) % 12 == 1 || std::abs (note - c) % 12 == 11);
+                    if (note != last)
+                    {
+                        ++starts;
+                        jumps += lastPitch >= 0 && std::abs (note - lastPitch) > 12;
+                        if (lastPitch >= 0 && leadBefore >= 0 && leadNow != leadBefore)
+                            ((note - lastPitch) * (leadNow - leadBefore) < 0 ? contrary : along) += 1;
+                        lastPitch = note;
+                    }
+                }
+                last = note;
+            }
+            std::cout << "second melody " << relation << " at " << density << ": " << starts << " notes in 20 minutes, " << jumps << " large jumps, " << contrary << " against and " << along << " along\n";
+            CHECK (wrongSide == 0 && clash == 0);
+            CHECK (starts > 8 && starts < 700);
+            CHECK (relation == CounterMelody::higher || relation == CounterMelody::lower || jumps == 0);
+            CHECK (relation != CounterMelody::answer || along == 0);
+        }
+}
+
 int main()
 {
+    clockKeepsPluginsInStep();
+    runningLinesFollowTheHarmony();
+    secondMelodyKeepsItsPlace();
     safetyRemovesBadSamples();
     safetyHoldsCeiling();
     safetyLeavesQuietSignalUnchangedAndRecovers();

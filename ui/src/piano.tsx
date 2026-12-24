@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { type Meters, send } from './bridge';
-import { noteName } from './controls';
+import { noteName, TrackSign } from './controls';
 
 const isBlack = (note: number) => [1, 3, 6, 8, 10].includes(note % 12);
-const pianoNotes = Array.from({ length: 61 }, (_, i) => 24 + i); // C1 to C6
+const pianoNotes = Array.from({ length: 73 }, (_, i) => 24 + i); // C1 to C7, so the highest melody fits.
 
 // The PC keyboard as two piano keyboards. The codes name positions, so any language layout works.
 const pcKeys = new Map<string, number>();
@@ -19,6 +19,8 @@ export function Piano({ meters, track, instrument }: { meters?: Meters; track: n
   const held = heldKeys[track] ?? [];
   const setHeld = (notes: number[]) => setHeldKeys((all) => ({ ...all, [track]: notes }));
   const sounding = meters?.source === 'plugins' && meters.playing ? meters.tracks[track].sounding : [];
+  // Every track has its own line on the keys, so two melodies stay apart.
+  const lines = meters?.source === 'plugins' && meters.playing ? meters.tracks.map((t) => t.sounding) : [];
   const playing = meters?.playing ?? false;
   useEffect(() => { if (!playing) setHeldKeys({}); }, [playing]);
 
@@ -92,9 +94,10 @@ export function Piano({ meters, track, instrument }: { meters?: Meters; track: n
       <div className="piano" role="group" aria-label="Keyboard">
         {pianoNotes.map((note) => (
           <button key={note} data-note={note} disabled={!instrument} aria-label={noteName(note)}
-            className={`${isBlack(note) ? 'black' : 'white'}${sounding.includes(note) ? ' on' : ''}`}
+            className={isBlack(note) ? 'black' : 'white'}
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); press(note); }}
             onPointerUp={() => release(note)} onPointerCancel={() => release(note)}>
+            {lines.map((notes, i) => notes.includes(note) && <span key={i} className="line" data-line={i + 1} style={{ top: `${4 + 17 * i}px` }}><TrackSign track={i} /></span>)}
             {note % 12 === 0 ? noteName(note) : ''}
           </button>
         ))}

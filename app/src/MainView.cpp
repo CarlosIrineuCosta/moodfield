@@ -56,6 +56,7 @@ MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionSto
         sendRack (loading);
     };
     links.onChange = [this] { sendRackNow(); };
+    engine.take.onEnd = [this] { saveTake (true); };
     openSavedDevice();
     readBanks();
     browser.goToURL (WebBrowserComponent::getResourceProviderRoot());
@@ -156,6 +157,13 @@ void MainView::handleCommand (const var& command)
         rackError = name == "saveSession" ? session.save (wanted) : session.open (wanted);
         sendRack (loadingNow);
     }
+    else if (name == "saveMidi")
+    {
+        const auto file = saveTake (false);
+        rackError = file.isEmpty() ? "The MIDI file could not be saved" : "";
+        notice = file.isEmpty() ? "" : "Saved " + file;
+        sendRackNow();
+    }
     else if (name == "nextChord")
         engine.nextChord();
     else if (name == "sound")
@@ -211,7 +219,8 @@ void MainView::setTrack (Track& track, const String& key, const var& value)
     else if (key == "length")     track.length = number (0.0f, 1.0f);
     else if (key == "mute")       track.mute = (bool) value;
     else if (key == "solo")       track.solo = (bool) value;
-    else if (key == "notes")      track.notes = Track::notesFrom (value.toString());
+    else if (key == "notes")      track.setNotes (Track::notesFrom (value.toString()));
+    else if (key == "style")      track.setStyle ((int) value);
 }
 
 static bool isSurge (const PluginDescription& type) { return type.name == "Surge XT" && type.isInstrument; }
@@ -330,13 +339,16 @@ void MainView::sendRackNow()
         names.add (name);
     state->setProperty ("sessions", names);
     state->setProperty ("error", rackError);
+    state->setProperty ("notice", notice);
     browser.emitEventIfBrowserIsVisible ("rack", var (state));
 }
 
 void MainView::sendState()
 {
     sendRackNow();
+    sendSchemes();
     auto state = engine.describe();
+    state.getDynamicObject()->setProperty ("modes", Track::describeModes());
     state.getDynamicObject()->setProperty ("error", error);
     browser.emitEventIfBrowserIsVisible ("state", state);
     browser.emitEventIfBrowserIsVisible ("banks", banks.describe());
@@ -345,8 +357,61 @@ void MainView::sendState()
     browser.emitEventIfBrowserIsVisible ("plugins", library.takeChanges (true));
 }
 
+/** The player can add colours in a file of the data folder. A change shows at once. */
+void MainView::sendSchemes()
+{
+    const auto file = folders.schemesFile();
+    schemesTime = file.getLastModificationTime();
+    var own = Array<var>();
+    if (file.existsAsFile())
+        if (const auto problem = JSON::parse (file.loadFileAsString(), own); problem.failed())
+            Logger::writeToLog ("The colour file has a mistake: " + problem.getErrorMessage());
+    browser.emitEventIfBrowserIsVisible ("schemes", own);
+}
+
+static constexpr int mostAutomaticTakes = 20;
+
+/** Writes what the tracks played. The app also keeps the last takes by itself. Returns the name of the file. */
+String MainView::saveTake (bool automatic)
+{
+    if (! engine.take.hasNotes() || (automatic && engine.take.seconds() < 30.0))
+        return {};
+    StringArray names, moods { "Luminous", "Open", "Suspended", "Shadow", "Veiled" };
+    for (int i = 0; i < AudioEngine::numTracks; ++i)
+    {
+        auto& track = engine.track (i);
+        const auto sound = track.sound.isNotEmpty() ? track.sound : track.rack.name (PluginRack::instrument);
+        names.add ("Track " + String (i + 1) + " " + Track::modeOf (track.notes).text + (sound.isEmpty() ? "" : ", " + sound));
+    }
+    const auto title = File::createLegalFileName (session.current().isEmpty() ? String ("Moodfield") : session.current());
+    const auto name = title.substring (0, 80) + Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S.mid");
+    const auto folder = automatic ? folders.recordings().getChildFile ("auto") : folders.recordings();
+    const auto ok = engine.take.write (folder.getChildFile (name), names, moods);
+    Logger::writeToLog (ok ? "MIDI take saved" : "The MIDI take could not be saved");
+
+    if (automatic) // Only the app writes in this folder.
+    {
+        auto old = folder.findChildFiles (File::findFiles, false, "*.mid");
+        std::sort (old.begin(), old.end(), [] (const File& a, const File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+        for (int i = mostAutomaticTakes; i < old.size(); ++i)
+            old[i].deleteFile();
+    }
+    return ok ? folders.data.getFileName() + "/recordings/" + (automatic ? "auto/" : "") + name : String();
+}
+
+MainView::~MainView()
+{
+    if (engine.tracksPlay())
+        saveTake (true);
+    engine.take.onEnd = nullptr;
+    session.onProgress = nullptr;
+    links.onChange = nullptr;
+}
+
 void MainView::timerCallback()
 {
+    if (++ticks % 20 == 0 && folders.schemesFile().getLastModificationTime() != schemesTime)
+        sendSchemes();
     const auto meters = engine.meters();
     const bool playing = meters["playing"];
     if (playing != wasPlaying)

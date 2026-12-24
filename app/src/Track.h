@@ -1,12 +1,16 @@
 #pragma once
 
 #include <moodfield/ChordWalk.h>
+#include <moodfield/CounterMelody.h>
 #include <moodfield/LoopMelody.h>
 #include <moodfield/NoteWeaver.h>
 #include <moodfield/Parts.h>
+#include <moodfield/RunningLine.h>
+#include <moodfield/StepClock.h>
 #include <moodfield/ToneMotion.h>
 
 #include "PluginRack.h"
+#include "Take.h"
 
 /** One instrument with its effects, notes and mixer controls.
     The message thread changes the atomic values. The audio thread reads them. */
@@ -14,14 +18,30 @@ class Track
 {
 public:
     /** What the app plays on this track. The player's own keys always sound too. */
-    enum class Notes { chord, bass, melody, single, one, keys, numNotes };
-    static const char* nameOf (Notes);
+    enum class Notes { chord, bass, melody, single, one, keys, melody2, arpeggio, rhythm, numNotes };
+
+    /** One table describes every mode for the engine, the sessions and the screen. */
+    struct Mode
+    {
+        const char* id;
+        const char* text;
+        bool density, length;            // The controls that work in this mode.
+        const char* styleLabel;
+        std::vector<const char*> styles; // The choices of this mode, or none.
+    };
+    static const Mode& modeOf (Notes);
+    static juce::var describeModes();
+    static const char* nameOf (Notes notes) { return modeOf (notes).id; }
     static Notes notesFrom (const juce::String& name);
+    void setNotes (Notes) noexcept;
+    void setStyle (int) noexcept;
 
     /** What all tracks share during one audio block. */
     struct Block
     {
         const moodfield::ChordWalk& chords;
+        const moodfield::StepClock& clock;
+        Take& take;
         bool playing, automatic, clearing, clearingStarts, anySolo;
         double rate;
         float speed;
@@ -33,6 +53,7 @@ public:
     std::array<juce::var, PluginRack::numSlots> missing; // Saved plugins that did not load. The app saves them again.
 
     std::atomic<Notes> notes { Notes::keys };
+    std::atomic<int> style { 0 }; // One of the styles of the mode.
     std::atomic<bool> mute { false }, solo { false };
     std::atomic<float> levelDb { 0.0f }, pan { 0.0f };
     // A new track adds nothing of its own to the instrument.
@@ -65,29 +86,39 @@ public:
     void prepare (double rate, int blockSize, int index);
     void resetTone() noexcept { motion.reset(); }
 
-    /** Audio thread. Plays the bass and the melody. The melody listens to the chord and to the other tracks. */
-    void playParts (const moodfield::ChordWalk&, std::span<const int> others, float speed, int numSamples) noexcept;
-    static constexpr int notesForOthers = moodfield::LoopMelody::numLoops + 3;
-    /** The melody, the bass and the extra notes of a dense chord. -1 is a silent note. */
+    /** Audio thread. Plays the part of this track. It listens to the chord, to the other tracks and to the first melody. */
+    void playParts (const moodfield::ChordWalk&, const moodfield::StepClock&, std::span<const int> others, const moodfield::Lead&, float speed, int numSamples) noexcept;
+    static constexpr int notesForOthers = moodfield::LoopMelody::numLoops + 5;
+    /** The melodies, the bass, the running line and the extra notes of a dense chord. -1 is a silent note. */
     std::array<int, notesForOthers> partNotes() const noexcept;
     void resetParts() noexcept;
+    bool leads() const noexcept { return notes == Notes::melody || notes == Notes::single; }
+    moodfield::Lead lead() const noexcept { return melody.lead(); }
 
-    /** Audio thread. Adds the track to the mix. */
-    void process (const Block&, const std::array<float*, 2>& output) noexcept;
+    /** Audio thread. Call it for one track after the other. */
+    void collectNotes (const Block&) noexcept;
+    /** Audio thread or a helper. The tracks can do this at the same time. */
+    void render (const Block&) noexcept;
+    /** Audio thread, after render(). */
+    void addTo (const std::array<float*, 2>& output, int numSamples) noexcept;
 
 private:
-    void collectNotes (const Block&) noexcept;
-
     std::atomic<bool> open { true }, closed { false };
 
     // Audio thread only.
     moodfield::NoteWeaver weaver;
     moodfield::LoopMelody melody;
     moodfield::BassPart bass;
+    moodfield::CounterMelody second;
+    moodfield::RunningLine line;
+    Notes modeBefore = Notes::numNotes, lineBefore = Notes::numNotes;
+    int trackIndex = 0;
+    double sampleRate = 48000.0;
     std::array<int, 6> chordNotes { -1, -1, -1, -1, -1, -1 };
     moodfield::ToneMotion motion;
     juce::MidiBuffer midi;
     std::array<std::vector<float>, 2> mix;
     std::array<float, 2> sideGain {};
     float gate = 0.0f;
+    bool rendered = false;
 };

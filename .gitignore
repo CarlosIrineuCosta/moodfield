@@ -1,5 +1,6 @@
 /build/
 /build-*/
+/bin/
 /dist/
 node_modules/
 recordings/

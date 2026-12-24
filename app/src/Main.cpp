@@ -60,7 +60,7 @@ public:
         juce::Logger::setCurrentLogger (logger.get());
         CrashRecord::start (folders.logFile().getParentDirectory());
 
-        engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"));
+        engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"), folders.loadEnv().getInt ("MOODFIELD_SEVERAL_CORES", 1) != 0);
         midi = std::make_unique<MidiMonitor>();
         // A VST3 plugin can need a CLAP file. Let it find the copy in the data folder.
         if (const auto clap = folders.data.getChildFile ("clap"); clap.isDirectory() && GetEnvironmentVariableW (L"CLAP_PATH", nullptr, 0) == 0)
@@ -101,7 +101,7 @@ private:
     struct Window final : juce::DocumentWindow
     {
         Window (AudioEngine& engine, MidiMonitor& midi, PluginLibrary& library, SessionStore& session, ControlSurface& controls, SpaceLinks& links, const AppFolders& folders)
-            : DocumentWindow ("Moodfield", juce::Colour (0xff0b0d12), allButtons),
+            : DocumentWindow ("Moodfield " JUCE_APPLICATION_VERSION_STRING, juce::Colour (0xff0b0d12), allButtons),
               positionFile (folders.windowFile())
         {
             setUsingNativeTitleBar (true);

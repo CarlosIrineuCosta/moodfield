@@ -38,6 +38,7 @@ String PluginRack::load (Slot slot, const PluginDescription& description, const 
     if (plugin == nullptr)
         return error.isNotEmpty() ? error : String ("The plugin did not load");
 
+    plugin->setPlayHead (playHead);
     plugin->enableAllBuses();
     plugin->disableNonMainBuses();
     if (plugin->getMainBusNumOutputChannels() < 1)
@@ -46,6 +47,8 @@ String PluginRack::load (Slot slot, const PluginDescription& description, const 
     if (! state.isEmpty())
         plugin->setStateInformation (state.getData(), (int) state.getSize());
 
+    if (slot == instrument)
+        warmUp (*plugin);
     if (beforeChange)
         beforeChange();
     remove (slot);
@@ -80,6 +83,37 @@ void PluginRack::remove (Slot slot)
         item.plugin.reset();
     else
         item.plugin.release(); // The audio thread is stuck in the plugin. A leak is safer than a crash.
+}
+
+/** Plays a short chord that nobody hears. The first note of some synths takes 30 ms of work, for example in OsTIrus.
+    That must happen here and not on the audio thread. */
+void PluginRack::warmUp (AudioPluginInstance& synth)
+{
+    synth.setRateAndBufferSizeDetails (rate, block);
+    synth.prepareToPlay (rate, block);
+    AudioBuffer<float> buffer (jmax (2, synth.getTotalNumInputChannels(), synth.getTotalNumOutputChannels()), block);
+    MidiBuffer midi;
+    const auto play = [&] (double seconds, bool untilSilent)
+    {
+        const auto end = Time::getMillisecondCounterHiRes() + 1500.0; // A slow synth must not hold the app.
+        for (int i = 0; i < roundToInt (seconds * rate / block) && Time::getMillisecondCounterHiRes() < end; ++i)
+        {
+            buffer.clear();
+            synth.processBlock (buffer, midi);
+            midi.clear();
+            if (untilSilent && i > 4 && buffer.getMagnitude (0, block) < 0.0001f)
+                return;
+        }
+    };
+    play (0.1, false);
+    for (int note : { 50, 57, 64 })
+        midi.addEvent (MidiMessage::noteOn (1, note, (uint8) 84), 0);
+    play (0.4, false);
+    for (int note : { 50, 57, 64 })
+        midi.addEvent (MidiMessage::noteOff (1, note), 0);
+    midi.addEvent (MidiMessage::allSoundOff (1), 0);
+    play (4.0, true); // The tail must not come out later.
+    synth.releaseResources();
 }
 
 /** Plays a chord into memory and returns the level of its loudest quarter of a second. */
@@ -226,6 +260,16 @@ void PluginRack::keepPeak (Slot slot, const AudioBuffer<float>& audio, int numSa
     peak = jmax (peak.load(), audio.getMagnitude (0, 0, numSamples), audio.getMagnitude (1, 0, numSamples));
 }
 
+/** Runs one plugin and measures its time. */
+void PluginRack::run (Slot slot, AudioPluginInstance& item, AudioBuffer<float>& audio, MidiBuffer& midi) noexcept
+{
+    const auto begin = Time::getHighResolutionTicks();
+    item.processBlock (audio, midi);
+    const auto ms = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - begin) * 1000.0;
+    auto& slowest = slots[slot].slowestMs;
+    slowest = jmax (slowest.load(), ms);
+}
+
 /** Each effect works on its own buffer, because a plugin can have more than two channels. */
 void PluginRack::runEffects (float* const* audio, int numSamples) noexcept
 {
@@ -247,7 +291,7 @@ void PluginRack::runEffects (float* const* audio, int numSamples) noexcept
             through.clear (1, 0, numSamples);
         }
         noMidi.clear();
-        effect->processBlock (through, noMidi);
+        run (slot, *effect, through, noMidi);
         if (effect->getMainBusNumOutputChannels() == 1)
             through.copyFrom (1, 0, through, 0, 0, numSamples);
         keepPeak (slot, through, numSamples);
@@ -282,7 +326,7 @@ const float* const* PluginRack::process (MidiBuffer& midi, int numSamples) noexc
     {
         AudioBuffer<float> view (source.getArrayOfWritePointers(), source.getNumChannels(), numSamples);
         view.clear();
-        player->processBlock (view, midi);
+        run (instrument, *player, view, midi);
         if (player->getMainBusNumOutputChannels() == 1)
             view.copyFrom (1, 0, view, 0, 0, numSamples);
         keepPeak (instrument, view, numSamples);

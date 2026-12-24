@@ -22,6 +22,7 @@ class BassPart
 public:
     void prepare (double sampleRate) noexcept;
     void reset() noexcept;
+    void startAfter (double seconds) noexcept { untilStep = seconds; } // Joins the steps of the other parts.
     void setDensity (float) noexcept;
     void setSeconds (float seconds) noexcept { length = seconds; }
     void process (std::span<const int, 4> chord, float speed, int numSamples) noexcept;

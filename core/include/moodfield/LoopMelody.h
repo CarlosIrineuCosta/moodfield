@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <span>
 
+#include <moodfield/CounterMelody.h>
+
 namespace moodfield
 {
 /** Sparse notes from loops of unequal length, so the melody almost never repeats. It plays the notes
@@ -17,6 +19,7 @@ public:
     /** Each variation plays another line. */
     void prepare (double sampleRate, int variation = 0) noexcept;
     void reset() noexcept;
+    void startAfter (double seconds) noexcept { untilStep = seconds; } // Joins the steps of the other parts.
 
     /** One long note at a time, for bells and other spacious sounds. */
     void setSingle (bool shouldBeSingle) noexcept;
@@ -32,6 +35,7 @@ public:
 
     /** MIDI notes, or -1 for a silent loop. */
     const std::array<int, numLoops>& notes() const noexcept { return current; }
+    Lead lead() const noexcept;
 
 private:
     struct Loop
@@ -43,7 +47,7 @@ private:
     int choose (std::size_t loop, std::span<const int> chord, std::span<const int> others) noexcept;
 
     double rate = 48000.0, untilStep = 0.0;
-    std::uint32_t firstSeed = 1, seed = 1;
+    std::uint32_t firstSeed = 1, seed = 1, starts = 0;
     bool single = false;
     float length = 2.4f;
     std::size_t hitsUsed = 2;

@@ -1,8 +1,8 @@
 import { Popover } from 'radix-ui';
 import { memo, useEffect, useMemo, useState } from 'react';
 
-import { type Meters, type Notes, type PluginState, type RackState, send } from './bridge';
-import { Bar, Choice, noteName, trackKeys } from './controls';
+import { type Meters, type Mode, type PluginState, type RackState, send } from './bridge';
+import { Bar, Choice, noteName, trackKeys, TrackSign } from './controls';
 
 type Plugin = NonNullable<PluginState['plugins']>[number];
 
@@ -105,21 +105,17 @@ function Slot(props: { label: string; name?: string; missing?: string; track: nu
   );
 }
 
-const noteChoices: { value: Notes; text: string }[] = [
-  { value: 'chord', text: 'Chord' }, { value: 'bass', text: 'Bass' }, { value: 'melody', text: 'Melody' },
-  { value: 'single', text: 'Single notes' }, { value: 'one', text: 'One held note' }, { value: 'keys', text: 'Only my keys' },
-];
-
-export function Tracks({ meters, rack, library, selected, onSelect }: { meters: Meters; rack?: RackState; library?: PluginState; selected: number; onSelect: (track: number) => void }) {
+export function Tracks({ meters, modes, rack, library, selected, onSelect }: { meters: Meters; modes: Mode[]; rack?: RackState; library?: PluginState; selected: number; onSelect: (track: number) => void }) {
   return (
     <section className="tracks" aria-label="Tracks">
       {meters.tracks.map((track, i) => {
         const mine = rack?.tracks[i];
-        const works = { density: ['chord', 'bass', 'melody', 'single'].includes(track.notes), length: ['bass', 'melody', 'single'].includes(track.notes), space: !!mine?.slots[3] };
+        const mode = modes.find((m) => m.id === track.notes);
+        const works = { density: !!mode?.density, length: !!mode?.length, space: !!mine?.slots[3] };
         return (
           <div key={i} className={i === selected ? 'strip selected' : 'strip'}>
             <button className="pick" aria-pressed={i === selected} onClick={() => onSelect(i)}>
-              <strong>Track {i + 1}</strong>
+              <TrackSign track={i} /><strong>Track {i + 1}</strong>
               <span>{mine?.sound || mine?.slots[0] || 'Empty'}</span>
             </button>
             <div className="meter" aria-hidden="true"><div style={{ transform: `scaleX(${Math.max(0, Math.min(1, (track.peakDb + 60) / 54))})` }} /></div>
@@ -128,8 +124,12 @@ export function Tracks({ meters, rack, library, selected, onSelect }: { meters: 
               <button className="track-mute" aria-pressed={track.mute} onClick={() => send({ name: 'track', track: i, key: 'mute', value: !track.mute })}>Mute</button>
               <button className="track-solo" aria-pressed={track.solo} onClick={() => send({ name: 'track', track: i, key: 'solo', value: !track.solo })}>Solo</button>
             </div>
-            <Choice id={`notes-${i}`} label={`Notes of track ${i + 1}`} hideLabel value={track.notes} options={noteChoices}
-              onChange={(value) => send({ name: 'track', track: i, key: 'notes', value: value as Notes })} />
+            <div className="mode">
+              <Choice id={`notes-${i}`} label={`Notes of track ${i + 1}`} hideLabel value={track.notes} options={modes.map((m) => ({ value: m.id, text: m.text }))}
+                onChange={(value) => send({ name: 'track', track: i, key: 'notes', value })} />
+              {!!mode?.styles.length && <Choice id={`style-${i}`} label={`${mode.styleLabel}, track ${i + 1}`} hideLabel value={String(track.style)} options={mode.styles.map((text, n) => ({ value: String(n), text }))}
+                onChange={(value) => send({ name: 'track', track: i, key: 'style', value: Number(value) })} />}
+            </div>
             <div className="bars">
               {trackKeys.map((key) => (
                 <Bar key={key} id={`${key}-${i}`} control={`${key}${i + 1}`} kind={key} value={track[key]} note={key === 'space' && !works.space ? 'No reverb' : undefined} disabled={key in works && !works[key as keyof typeof works]}

@@ -1,5 +1,5 @@
 import { Select, ToggleGroup } from 'radix-ui';
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useRef, useState } from 'react';
 
 import { type ControlState, type Meters, send } from './bridge';
 
@@ -30,6 +30,8 @@ export type RangeKey = keyof typeof ranges;
 export type TrackKey = 'level' | 'pan' | 'density' | 'length' | 'brightness' | 'movement' | 'space';
 export const trackKeys: TrackKey[] = ['level', 'pan', 'density', 'length', 'brightness', 'movement', 'space'];
 
+export const speedText = (meters?: Meters) => `${ranges.speed.text(Math.log2(meters?.speed ?? 1))}, ${Math.round(meters?.tempo ?? 100)} BPM`;
+
 /** Finds the value of a control by the name that the controller uses, such as brightness2. */
 export function reading(id: string, meters?: Meters): { fill: number; text: string } | undefined {
   if (!meters) return undefined;
@@ -39,7 +41,7 @@ export function reading(id: string, meters?: Meters): { fill: number; text: stri
   const track = meters.tracks[Number(number) - 1];
   if (track) return key === 'mute' || key === 'solo' ? on(track[key]) : of(key as TrackKey, track[key as TrackKey]);
   if (id === 'master') return of('master', meters.volumeDb);
-  if (id === 'speed') return of('speed', Math.log2(meters.speed));
+  if (id === 'speed') return { ...of('speed', Math.log2(meters.speed)), text: speedText(meters) };
   if (id === 'mood') return { fill: meters.mood / (moods.length - 1), text: moods[meters.mood] };
   if (id === 'muteAll') return on(meters.muted);
   if (id === 'play') return on(meters.playing);
@@ -94,6 +96,9 @@ export function Choice(props: { id?: string; label: string; hideLabel?: boolean;
   );
 }
 
+/** The number of a track in its own colour. The keyboard uses the same sign. */
+export const TrackSign = ({ track }: { track: number }) => <i className="track-sign" style={{ background: `var(--tf-track${track + 1})` }}>{track + 1}</i>;
+
 /** A row of buttons where one is on. */
 export function Switcher(props: { label: string; name: string; value: string; options: { value: string; text: ReactNode }[]; disabled?: boolean; onChange: (value: string) => void }) {
   return (
@@ -133,16 +138,6 @@ export function LedMeter({ meters }: { meters?: Meters }) {
         <output id="overload" className={over ? 'over' : ''}>{over ? `Too loud, limiter ${limited.current.db.toFixed(1)} dB` : 'No overload'}</output></p>
     </div>
   );
-}
-
-const skins = [{ value: 'gray', text: 'Gray' }, { value: 'charcoal', text: 'Charcoal' }, { value: 'sand', text: 'Sand' }];
-const applySkin = (skin: string) => { document.documentElement.dataset.skin = skin; localStorage.setItem('skin', skin); };
-applySkin(skins.find((s) => s.value === localStorage.getItem('skin'))?.value ?? 'charcoal');
-
-export function SkinSwitch() {
-  const [skin, setSkin] = useState(document.documentElement.dataset.skin!);
-  useEffect(() => applySkin(skin), [skin]);
-  return <Switcher label="Colours" name="skins" value={skin} options={skins} onChange={setSkin} />;
 }
 
 /** Moves one control of all tracks together. The differences between the tracks stay. */

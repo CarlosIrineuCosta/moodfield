@@ -12,8 +12,14 @@ void AudioEngine::Manager::createAudioDeviceTypes (OwnedArray<AudioIODeviceType>
             types.add (type);
 }
 
-AudioEngine::AudioEngine (bool isTest) : testMode (isTest)
+AudioEngine::AudioEngine (bool isTest, bool useSeveralCores)
+    : workers (useSeveralCores ? jmin (numTracks, SystemStats::getNumPhysicalCpus()) - 1 : 0, [this] (int i) { tracks[(size_t) i].render (*blockNow); }),
+      testMode (isTest)
 {
+    masterEffects.setPlayHead (&playHead);
+    for (auto& t : tracks)
+        t.rack.setPlayHead (&playHead);
+
     // An empty session is ready for a small band.
     tracks[0].notes = Track::Notes::chord;
     tracks[1].notes = Track::Notes::bass;
@@ -30,6 +36,40 @@ AudioEngine::~AudioEngine()
     fadeOutAndWait();
     manager.removeAudioCallback (this);
     manager.closeAudioDevice();
+}
+
+Optional<AudioPlayHead::PositionInfo> AudioEngine::PlayHead::getPosition() const
+{
+    PositionInfo info;
+    const auto bpm = tempo.load(), place = beats.load();
+    const auto seconds = place * 60.0 / bpm;
+    info.setBpm (bpm);
+    info.setTimeSignature (TimeSignature { 4, 4 });
+    info.setPpqPosition (place);
+    info.setPpqPositionOfLastBarStart (4.0 * std::floor (place / 4.0));
+    info.setTimeInSeconds (seconds);
+    info.setTimeInSamples ((int64) (seconds * rate.load()));
+    info.setIsPlaying (playing);
+    return info;
+}
+
+/** The take gets the values that a hand moved, as controllers of a MIDI file. */
+void AudioEngine::recordControls()
+{
+    take.collect();
+    for (int i = 0; i < numTracks; ++i)
+    {
+        auto& t = tracks[(size_t) i];
+        take.addControl (i, 7, (t.levelDb + 60.0f) / 66.0f);
+        take.addControl (i, 10, (t.pan + 1.0f) / 2.0f);
+        take.addControl (i, 1, t.movement);
+        take.addControl (i, 74, t.brightness);
+        take.addControl (i, 91, t.space);
+        take.addControl (i, 20, t.density);
+        take.addControl (i, 21, t.length);
+    }
+    take.addTempo (100.0 * moodfield::StepClock::paceOf (speed));
+    take.addMood (mood);
 }
 
 void AudioEngine::rescan()
@@ -277,8 +317,32 @@ var AudioEngine::describe()
     return var (root);
 }
 
+/** Writes one line when the sound had a gap: what was slow in the last moment. */
+void AudioEngine::logDropouts()
+{
+    const auto block = slowestBlockMs.exchange (0.0), gap = recentGapMs.exchange (0.0);
+    String plugins;
+    const auto add = [&plugins] (PluginRack& rack, const String& place)
+    {
+        for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+            if (const auto ms = rack.takeSlowestMs ((PluginRack::Slot) slot); ms >= 0.5)
+                plugins << ", " << place << " " << rack.name ((PluginRack::Slot) slot) << " " << String (ms, 1);
+    };
+    for (int i = 0; i < numTracks; ++i)
+        add (tracks[(size_t) i].rack, "track " + String (i + 1));
+    add (masterEffects, "master");
+
+    const auto now = dropouts();
+    if (now > dropoutsLogged)
+        Logger::writeToLog (Time::getCurrentTime().formatted ("%H:%M:%S") + " dropout " + String (now) + ": slowest block " + String (block, 1) + " of "
+                            + String (budgetMs.load(), 1) + " ms, gap " + String (gap, 1) + plugins);
+    dropoutsLogged = now;
+}
+
 var AudioEngine::meters()
 {
+    logDropouts();
+    recordControls();
     auto* root = new DynamicObject();
     root->setProperty ("running", running.load());
     root->setProperty ("playing", wantSound.load());
@@ -291,6 +355,7 @@ var AudioEngine::meters()
     {
         auto* item = new DynamicObject();
         item->setProperty ("notes", Track::nameOf (t.notes));
+        item->setProperty ("style", t.style.load());
         item->setProperty ("mute", t.mute.load());
         item->setProperty ("solo", t.solo.load());
         item->setProperty ("level", t.levelDb.load());
@@ -315,6 +380,8 @@ var AudioEngine::meters()
     root->setProperty ("tracks", list);
     root->setProperty ("muted", muted.load());
     root->setProperty ("speed", speed.load());
+    root->setProperty ("tempo", getTempo());
+    root->setProperty ("takeSeconds", take.seconds());
     root->setProperty ("volumeDb", volumeDb.load());
     const auto peakDb = Decibels::gainToDecibels (peak.exchange (0.0f), -100.0f);
     root->setProperty ("peakDb", peakDb);
@@ -355,6 +422,8 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     drone.prepare (rate);
     const auto blockSize = device->getCurrentBufferSizeSamples();
     chords.prepare (rate);
+    clock.prepare (rate);
+    playHead.rate = rate;
     for (auto& channel : mix)
         channel.assign ((size_t) blockSize, 0.0f);
     masterEffects.prepare (rate, blockSize);
@@ -391,13 +460,22 @@ void AudioEngine::audioDeviceError (const String& message)
 void AudioEngine::playTracks (bool playing, int numSamples) noexcept
 {
     const auto clearing = panicking.load();
-    if (playing && ! clearing)
+    const auto runs = playing && ! clearing;
+    playHead.playing = runs;
+    if (runs)
+        clock.process (speed.load(), numSamples);
+    take.beginBlock (runs, runs && ! onlyKeys, clock.steps(), numSamples / rate * moodfield::StepClock::paceOf (speed.load()) / moodfield::StepClock::stepSeconds, numSamples);
+    if (runs)
     {
+        playHead.tempo = clock.tempo();
+        playHead.beats = clock.beats();
         chords.setMood (mood.load());
         chords.setSpeed (speed.load());
         if (chordWanted.exchange (false))
             chords.nextChord();
         chords.process (numSamples);
+        const auto leader = std::find_if (tracks.begin(), tracks.end(), [] (const Track& t) { return t.leads(); });
+        const auto lead = leader != tracks.end() ? leader->lead() : moodfield::Lead();
         for (auto& t : tracks)
         {
             std::array<int, numTracks * Track::notesForOthers> others {};
@@ -409,7 +487,7 @@ void AudioEngine::playTracks (bool playing, int numSamples) noexcept
                     const auto theirs = other.partNotes();
                     end = std::copy (theirs.begin(), theirs.end(), end);
                 }
-            t.playParts (chords, others, speed.load(), numSamples);
+            t.playParts (chords, clock, others, lead, speed.load(), numSamples);
         }
     }
 
@@ -417,9 +495,13 @@ void AudioEngine::playTracks (bool playing, int numSamples) noexcept
         FloatVectorOperations::clear (channel.data(), numSamples);
 
     const auto anySolo = std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.solo.load(); });
-    const Track::Block block { chords, playing, ! onlyKeys, clearing, clearing && ! panicSent, anySolo, rate, speed.load(), numSamples };
+    const Track::Block block { chords, clock, take, playing, ! onlyKeys, clearing, clearing && ! panicSent, anySolo, rate, speed.load(), numSamples };
     for (auto& t : tracks)
-        t.process (block, { mix[0].data(), mix[1].data() });
+        t.collectNotes (block);
+    blockNow = &block;
+    workers.run (numTracks);
+    for (auto& t : tracks)
+        t.addTo ({ mix[0].data(), mix[1].data() }, numSamples);
     panicSent = clearing;
 
     masterEffects.processEffects (mix[0].data(), mix[1].data(), numSamples);
@@ -456,6 +538,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
     {
         const auto gap = Time::highResolutionTicksToSeconds (now - lastCallback) * 1000.0;
         longestGapMs = jmax (longestGapMs.load(), gap);
+        recentGapMs = jmax (recentGapMs.load(), gap);
         if (gap > 2000.0 * numSamples / rate + 5.0)
             ++lateCallbacks;
     }
@@ -516,6 +599,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
         {
             drone.reset();
             chords.reset();
+            clock.reset();
             for (auto& t : tracks)
                 t.resetParts();
             panicking = false;
@@ -532,4 +616,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
         for (int c = 0; c < numOutputs; ++c)
             if (outputs[c] != nullptr)
                 FloatVectorOperations::clear (outputs[c], numSamples);
+
+    budgetMs = 1000.0 * numSamples / rate;
+    slowestBlockMs = jmax (slowestBlockMs.load(), Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - now) * 1000.0);
 }

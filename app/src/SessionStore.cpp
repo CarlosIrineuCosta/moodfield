@@ -59,6 +59,7 @@ var SessionStore::describe()
         item->setProperty ("soundId", track.soundId);
         item->setProperty ("soundGain", track.soundGain.load());
         item->setProperty ("notes", Track::nameOf (track.notes));
+        item->setProperty ("style", track.style.load());
         item->setProperty ("mute", track.mute.load());
         item->setProperty ("solo", track.solo.load());
         item->setProperty ("level", track.levelDb.load());
@@ -104,7 +105,8 @@ void SessionStore::apply (const var& session)
         track.releaseKeys();
         track.sound = saved["sound"].toString();
         track.soundId = saved.hasProperty ("soundId") ? saved["soundId"].toString() : track.sound;
-        track.notes = Track::notesFrom (saved["notes"].toString());
+        track.setNotes (Track::notesFrom (saved["notes"].toString()));
+        track.setStyle ((int) saved["style"]); // An older session has none.
         track.mute = (bool) saved["mute"];
         track.solo = (bool) saved["solo"];
         track.levelDb = number (saved["level"], -60.0f, 6.0f, 0.0f);

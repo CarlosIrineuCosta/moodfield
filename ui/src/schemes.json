@@ -1,0 +1,19 @@
+[
+  { "id": "ocean", "name": "Ocean", "dark": true, "colours": {
+    "ground": "#08121d", "panel": "#0d1c2c", "card": "#14283d", "line": "#2c4a68",
+    "ink": "#e6eff8", "ink-soft": "#a3b8cd", "accent": "#55a9e6", "on-accent": "#04111d",
+    "fader": "#0d5a86", "fader-edge": "#55a9e6",
+    "level": "#55a9e6", "high": "#e5a75a", "over": "#ff6f61", "danger": "#b3352c", "on-danger": "#ffffff", "danger-ink": "#ff9c8f" } },
+  { "id": "charcoal", "name": "Charcoal", "dark": true, "colours": {
+    "ground": "#16181b", "panel": "#1e2125", "card": "#282c31", "line": "#41474f",
+    "ink": "#eceef0", "ink-soft": "#aab1b9", "accent": "#e5a75a", "on-accent": "#1c1204",
+    "level": "#8f9df0", "high": "#e5a75a", "over": "#ff6f61", "danger": "#b3352c", "on-danger": "#ffffff", "danger-ink": "#ff9c8f" } },
+  { "id": "gray", "name": "Gray", "dark": false, "colours": {
+    "ground": "#c6cacd", "panel": "#d5d8db", "card": "#e4e6e8", "line": "#8e959c",
+    "ink": "#171b20", "ink-soft": "#40474f", "accent": "#1b5fa8", "on-accent": "#ffffff",
+    "level": "#1b5fa8", "high": "#a65a00", "over": "#b3261e", "danger": "#a3231d", "on-danger": "#ffffff", "danger-ink": "#8f1c16" } },
+  { "id": "sand", "name": "Sand", "dark": false, "colours": {
+    "ground": "#efe7d8", "panel": "#f6f0e4", "card": "#fdf9f0", "line": "#b8a98e",
+    "ink": "#2b2418", "ink-soft": "#5e5341", "accent": "#9c4a14", "on-accent": "#ffffff",
+    "level": "#6a4fa3", "high": "#9c4a14", "over": "#b3261e", "danger": "#a3231d", "on-danger": "#ffffff", "danger-ink": "#8f1c16" } }
+]

@@ -1,6 +1,7 @@
 juce_add_gui_app(moodfield
     PRODUCT_NAME "Moodfield"
     COMPANY_NAME "Moodfield"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/icon/moodfield.png"
     NEEDS_WEBVIEW2 TRUE)
 
 file(GLOB MOODFIELD_UI_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ui/dist/*")
@@ -22,7 +23,9 @@ target_sources(moodfield PRIVATE
     src/SessionStore.cpp
     src/SoundBanks.cpp
     src/SpaceLinks.cpp
-    src/Track.cpp)
+    src/Take.cpp
+    src/Track.cpp
+    src/TrackWorkers.cpp)
 
 target_compile_definitions(moodfield PRIVATE
     JUCE_ASIO=1
@@ -33,11 +36,12 @@ target_compile_definitions(moodfield PRIVATE
     JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:moodfield,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:moodfield,JUCE_VERSION>")
+    JUCE_APPLICATION_VERSION_STRING="${MOODFIELD_VERSION}")
 
 target_link_libraries(moodfield PRIVATE
     moodfield-core
     moodfield-ui
+    avrt
     dbghelp
     psapi
     juce::juce_audio_devices

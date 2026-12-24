@@ -18,6 +18,8 @@ struct AppFolders
     juce::File sessionFile() const  { return data.getChildFile ("session.json"); }
     juce::File autosaveFile() const { return data.getChildFile ("session-autosave.json"); }
     juce::File sessions() const     { return data.getChildFile ("sessions"); } // The sessions that the player names.
+    juce::File recordings() const   { return data.getChildFile ("recordings"); } // The MIDI files.
+    juce::File schemesFile() const  { return data.getChildFile ("schemes.json"); } // The player's own colours.
     juce::File loadingFile() const  { return data.getChildFile ("session-loading.txt"); }
     juce::File logFile() const      { return data.getChildFile ("logs/moodfield.log"); }
     juce::File webView() const      { return data.getChildFile ("webview2"); }

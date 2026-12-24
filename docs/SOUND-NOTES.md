@@ -53,3 +53,24 @@ Measured on 24 December 2026 with a session of four tracks. The meters of a trac
 - These are sample peaks. The mix reached -12 dB, and the safety limiter did nothing at 0 dB master volume.
 - The path of Moodfield uses floating point numbers, so it does not clip here. An effect that models analog equipment can still distort.
 - A mono effect now hears both sides. Its output is still mono. Use the stereo version to keep the image.
+
+## The clock and the new parts (0.01)
+
+One step is 0.6 seconds at speed 1x. The plugins get a tempo between 70 and 140 BPM that is always the step, its half or its double. So 1x, 2x and 4x are all 100 BPM. When Speed crosses the end of this range, the tempo changes to its half or double, and a delay in tempo mode changes with it.
+
+- **Melody 2** is one voice. It relates to the first track that plays Melody or Single notes: always higher, always lower, an answer that moves the other way, or free.
+- **Arpeggio** plays 1, 2, 4 or 8 notes in each step. Density chooses it. It uses only notes of the chord between D3 and A5.
+- **Rhythm** repeats the bass of the chord on 16 places in four steps. Density chooses how many places play. Rolling leaves the beat free.
+
+An arpeggio with a very long release needs many voices. In a test with Surge XT, the peak audio load was 74 % with Crystals and 50 % with Fade To Black.
+
+## Dropouts (0.01)
+
+A block of 512 samples at 48 kHz gives 10.7 ms for all plugins. Before 0.01 the tracks ran one after the other on one core. A real session with 4 synths and 7 effects, on a Scarlett in silent test mode for about 100 seconds:
+
+| Tracks | Dropouts | Typical load | Highest load |
+|---|---|---|---|
+| One core | 27 | 47 % | 100 % |
+| One core for each track | 0 | 32 % | 47 % |
+
+The first note of OsTIrus took 27 to 28 ms. The app now plays a silent chord while a synth loads, so this happens before the synth goes live.

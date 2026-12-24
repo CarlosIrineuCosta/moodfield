@@ -1,10 +1,10 @@
 // Drives the real app through its screen in test mode. No sound reaches the output.
 // The app runs on a hidden desktop, so it shows no window and never takes the keyboard.
-// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|play|sounds|tracks]
-// Without a part it runs all of them. They run together, except on an ASIO device, which only one app can use.
+// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|play|sounds|tracks|modes]
+// Without a part it runs all of them. They run together, except the last one, and except on an ASIO device, which only one app can use.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,10 +19,13 @@ if (!part) {
     console.log(`== ${name} ==\n${text.trim()}`);
     return code;
   };
-  const parts = ['basics', 'play', 'sounds', 'tracks'];
+  const parts = ['basics', 'play', 'sounds', 'tracks', 'modes'];
   const codes = [];
   if (/asio/i.test(device)) for (const name of parts) codes.push(await start(name));
-  else codes.push(...await Promise.all(parts.map(start)));
+  else {
+    codes.push(...await Promise.all(parts.filter((name) => name !== 'modes').map(start)));
+    codes.push(await start('modes')); // Four synths need the computer for themselves, or the dropout check means nothing.
+  }
   process.exit(codes.some((code) => code !== 0) ? 1 : 0);
 }
 const basics = part === 'basics';
@@ -41,7 +44,7 @@ for (const name of ['moodfield-test-crash', 'moodfield-test-hang', 'not-a-plugin
 const installed = join(process.env.CommonProgramFiles, 'VST3');
 const real = ['Surge XT', 'Surge XT Effects'].map((name) => join(installed, 'Surge Synth Team', `${name}.vst3`)).filter((file) => existsSync(file));
 
-const port = 9333 + ['basics', 'play', 'sounds', 'tracks'].indexOf(part);
+const port = 9333 + ['basics', 'play', 'sounds', 'tracks', 'modes'].indexOf(part);
 const launch = () => spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi', '--hidden-desktop'], {
   cwd: data,
   env: {
@@ -55,6 +58,37 @@ const launch = () => spawn(join(root, 'build/app/moodfield_artefacts/Release/Moo
 let app = launch();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let failed = false;
+
+/** Reads a MIDI file. Each track becomes a list of events with their time in ticks. */
+function readMidi(bytes) {
+  const tracks = [];
+  for (let at = 14; at < bytes.length;) {
+    const end = at + 8 + bytes.readUInt32BE(at + 4), events = [];
+    at += 8;
+    const size = () => { let n = 0, b; do { b = bytes[at++]; n = n * 128 + (b & 127); } while (b & 128); return n; };
+    for (let time = 0, status = 0; at < end;) {
+      time += size();
+      if (bytes[at] & 128) status = bytes[at++];
+      if (status === 0xff) { const type = bytes[at++], length = size(); events.push({ time, type: type === 0x51 ? 'tempo' : 'meta' }); at += length; continue; }
+      const kind = status >> 4, note = bytes[at++], value = kind === 12 || kind === 13 ? 0 : bytes[at++];
+      events.push({ time, note, value, type: kind === 9 && value > 0 ? 'on' : kind === 8 || kind === 9 ? 'off' : kind === 11 ? 'cc' : 'other' });
+    }
+    tracks.push(events);
+  }
+  return tracks;
+}
+
+/** JUCE writes six bits for each letter, the lowest bits first. */
+function fromJuce(text) {
+  const letters = '.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+';
+  const dot = text.indexOf('.'), out = Buffer.alloc(Number(text.slice(0, dot)) + 1);
+  [...text.slice(dot + 1)].forEach((c, i) => { const bits = letters.indexOf(c) << (i * 6 % 8), at = i * 6 >> 3; if (at < out.length) out[at] |= bits & 255; if (at + 1 < out.length) out[at + 1] |= bits >> 8; });
+  return out;
+}
+function plainState(text) {
+  const component = /<IComponent>([^<]*)</.exec(fromJuce(text).toString('latin1'))?.[1] ?? '';
+  return fromJuce(component).toString('latin1');
+}
 const check = (ok, what) => { console.log(`${ok ? 'ok    ' : 'FAILED'} ${what}`); failed ||= !ok; };
 
 try {
@@ -64,7 +98,7 @@ try {
   const requests = [];
   const connect = async () => {
     let page;
-    for (let i = 0; i < 60 && !page; ++i) {
+    for (let i = 0; i < 240 && !page; ++i) { // WebView2 first asks a server about the page, and that can take 20 seconds.
       await sleep(250);
       const pages = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
       page = pages.find((p) => p.type === 'page' && p.title === 'Moodfield');
@@ -260,7 +294,7 @@ try {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, 3);
     slider.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  check(await until(`document.querySelector('#speed').parentElement.querySelector('output').textContent === '8x'`), 'the speed control works');
+  check(await until(`document.querySelector('#speed').parentElement.querySelector('output').textContent === '8x, 100 BPM'`), 'the speed control works and shows the tempo');
   await sleep(1000);
   await run(`document.querySelector('#panic').click()`);
   await sleep(300);
@@ -268,13 +302,18 @@ try {
   await run(`${drone}.click()`);
   check(await until(`${drone}.textContent.startsWith('Stop')`), 'the drone can start after Panic');
 
-  for (const skin of ['Gray', 'Sand', 'Charcoal']) {
+  for (const skin of ['Gray', 'Sand', 'Charcoal', 'Ocean']) {
     await run(`[...document.querySelectorAll('.skins button')].find((b) => b.textContent === '${skin}').click()`);
     await sleep(200);
     check(await run(`document.documentElement.dataset.skin`) === skin.toLowerCase(), `the ${skin} colours work`);
     await openTab('play');
     await picture(skin.toLowerCase());
   }
+  const ground = `getComputedStyle(document.documentElement).getPropertyValue('--tf-ground').trim()`;
+  writeFileSync(join(data, 'schemes.json'), JSON.stringify([{ id: 'ocean', colours: { ground: '#010203', panel: 'url(x)' } }, { id: 'mine', name: 'Mine', colours: { accent: '#123456' } }]));
+  check(await until(`${ground} === '#010203' && [...document.querySelectorAll('.skins button')].some((b) => b.textContent === 'Mine')`), 'a colour file of the player works at once');
+  writeFileSync(join(data, 'schemes.json'), '[{ broken');
+  check(await until(`${ground} === '#08121d'`), 'a colour file with a mistake changes nothing');
   await openTab('setup');
 
   // The drone still plays, so this also shows that a scan does not disturb the sound.
@@ -478,6 +517,81 @@ try {
     await peak();
     check((await peak()) === -Infinity, 'the plugins stop');
 
+    }
+    if (part === 'modes') {
+    // Track 1 plays the chord, track 2 the rhythm, track 3 the melody and track 4 the second melody.
+    const pick = (track) => run(`document.querySelectorAll('.strip .pick')[${track}].click()`);
+    for (const [track, sound] of [[1, 'Basic Pad'], [2, 'Crystals'], [3, 'Fade To Black']]) {
+      await pick(track);
+      await sleep(200);
+      await run(`[...document.querySelectorAll('.sound')].find((b) => b.textContent === '${sound}').click()`);
+      check(await until(`!document.querySelector('#loading') && ${inSlot(`slot-${track}-0`, 'Surge XT')}`, 30000), `${sound} loads on track ${track + 1}`);
+    }
+    const setSpeed = (value) => setFader('speed', value);
+    await setSpeed(1);
+    await openTab('play');
+    await choose('#notes-1', 'Rhythm');
+    check(await until(`!!document.querySelector('#style-1')`), 'the rhythm has a choice of patterns');
+    await choose('#style-1', 'Rolling');
+    await choose('#notes-3', 'Melody 2');
+    await until(`!!document.querySelector('#style-3')`);
+    check(await run(`document.querySelector('#style-3').textContent`) === 'Always higher', 'the second melody starts above the first');
+    await setFader('density-2', 1);
+    await setFader('density-3', 1);
+    const heights = `(() => { const n = (t) => document.querySelectorAll('.strip')[t].querySelector('.sounding').textContent; return [n(2), n(3)]; })()`;
+    const pitch = (name) => { const [, letter, octave] = /^(\D+)(-?\d+)$/.exec(name); return names12.indexOf(letter) + 12 * (Number(octave) + 1); };
+    let together = 0, below = 0, most = 0;
+    const lines = new Set();
+    for (let i = 0; i < 150; ++i) {
+      const [first, second] = (await run(heights)).map((t) => t === 'Silent' ? [] : t.split(' ').map(pitch));
+      if (first.length && second.length) { ++together; below += Math.min(...second) <= Math.max(...first); }
+      most = Math.max(most, second.length);
+      for (const line of await run(`[...document.querySelectorAll('.piano .line')].map((x) => x.dataset.line)`)) lines.add(line);
+      if (i === 100) await picture('modes');
+      await sleep(100);
+    }
+    check(together > 5 && below === 0 && most === 1, `the second melody is one voice and always above the first (${together} readings together, ${below} below, ${most} notes at most)`);
+    check(lines.size === 4, `the keyboard shows the notes of all four tracks (${[...lines].sort().join(', ')})`);
+    await choose('#notes-3', 'Arpeggio');
+    check(await until(`document.querySelector('#style-3')?.textContent === 'Up'`), 'the arpeggio has directions');
+    await setFader('space-0', 0.2);
+    await sleep(6000);
+    check(await run(`document.querySelector('#dropouts').textContent`) === '0', `no dropout with four parts (${await run(`document.querySelector('#dropouts').textContent`)}, load ${await run(`document.querySelectorAll('dd')[2].textContent`)})`);
+
+    await run(`document.querySelector('#save-midi').click()`);
+    check(await until(`document.querySelector('#notice')?.textContent.startsWith('Saved userdata') || document.querySelector('#notice')?.textContent.startsWith('Saved ')`), 'the performance can be saved as MIDI');
+    const midiFile = join(data, 'recordings', (await run(`document.querySelector('#notice').textContent`)).split('/').at(-1));
+    const song = readMidi(readFileSync(midiFile));
+    check(song.length === 5 && song[0].some((e) => e.type === 'tempo'), `the MIDI file has a tempo track and four tracks (${song.length})`);
+    const count = song.map((track) => track.filter((e) => e.type === 'on').length);
+    const open = song.map((track) => { const held = new Map(); let bad = 0; for (const e of track) { if (e.type === 'on') { bad += held.get(e.note) ? 1 : 0; held.set(e.note, true); } if (e.type === 'off') held.delete(e.note); } return bad + held.size; });
+    check(count.slice(1).every((n) => n > 0) && open.every((n) => n === 0), `every track has notes and every note ends (${count.slice(1).join(', ')} notes)`);
+    check([7, 10, 1, 74, 91, 20, 21].every((cc) => song[1].some((e) => e.type === 'cc' && e.note === cc)) && song[1].filter((e) => e.type === 'cc' && e.note === 91).length > 1, 'the controls are in the file as CC');
+    const rhythm = song[2].filter((e) => e.type === 'on').slice(-20).map((e) => e.time % 240);
+    check(rhythm.every((t) => Math.min(t, 240 - t) <= 1), 'the rhythm is exactly on the grid of the file');
+
+    // The synth writes the tempo that it hears into its settings. The speed is 2x, which is 100 BPM. 1.68x is 84 BPM.
+    const tempoIn = async (name) => {
+      await run(`window.__JUCE__.backend.emitEvent('command', { name: 'saveSession', session: '${name}' })`);
+      const file = join(data, 'sessions', `${name}.json`);
+      for (let i = 0; i < 50 && !existsSync(file); ++i) await sleep(100);
+      await sleep(300);
+      return JSON.parse(readFileSync(file, 'utf8'));
+    };
+    const heard = (session) => /tempoOnSave v="([0-9.]+)"/.exec(plainState(session.tracks[0].slots[0].state))?.[1];
+    const fast = heard(await tempoIn('Tempo A'));
+    await setSpeed(0.75);
+    await sleep(1000);
+    const slow = heard(await tempoIn('Tempo B'));
+    check(Math.abs(fast - 100) < 0.1 && Math.abs(slow - 84.09) < 0.1, `the plugins get the tempo (${fast} and ${slow} BPM)`);
+    const saved = await tempoIn('Tempo B');
+    check(saved.tracks[3].notes === 'arpeggio' && saved.tracks[1].style === 2, 'the session keeps the new modes and patterns');
+    const takeSeconds = `document.querySelector('#save-midi span').textContent.split(':').reduce((sum, x) => sum * 60 + Number(x), 0)`;
+    await until(`${takeSeconds} > 31`, 32000);
+    await run(`${plugins}.click()`);
+    await sleep(700);
+    check(await run(`document.querySelectorAll('.piano .line').length`) === 0, 'all notes end with Stop');
+    check(existsSync(join(data, 'recordings', 'auto')) && readdirSync(join(data, 'recordings', 'auto')).length === 1, 'a long take is kept by itself');
     }
     if (part === 'tracks') {
     // Three tracks play together. The sound must not stop while a synth loads.

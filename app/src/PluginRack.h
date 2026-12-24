@@ -28,11 +28,16 @@ public:
     juce::AudioPluginInstance* plugin (Slot slot) const { return slots[slot].plugin.get(); }
     /** The loudest sample after this plugin since the last call. */
     float takePeak (Slot slot) noexcept { return slots[slot].peak.exchange (0.0f); }
+    /** The longest time that this plugin needed for one block since the last call. */
+    double takeSlowestMs (Slot slot) noexcept { return slots[slot].slowestMs.exchange (0.0); }
     juce::uint32 revision (Slot slot) const { return slots[slot].revision; } // Changes with each plugin.
     bool isRestored (Slot slot) const { return slots[slot].restored; }       // It came with saved settings.
 
     /** Mixes the sound before and after the reverb, for a plugin without its own mix control. */
     void setReverbMix (float wet) noexcept { reverbMix = wet; }
+
+    /** Every plugin asks it for the tempo. It must outlive the rack. */
+    void setPlayHead (juce::AudioPlayHead* head) noexcept { playHead = head; }
 
     void openWindow (Slot, juce::Point<int> position);
     bool has (Slot slot) const { return slots[slot].plugin != nullptr; }
@@ -62,17 +67,21 @@ private:
         juce::uint32 revision = 0;
         bool restored = false;
         std::atomic<float> peak { 0.0f };
+        std::atomic<double> slowestMs { 0.0 };
         std::atomic<juce::AudioPluginInstance*> live { nullptr }; // The audio thread reads only this pointer.
     };
 
     void keepPeak (Slot, const juce::AudioBuffer<float>&, int numSamples) noexcept;
     void runEffects (float* const* audio, int numSamples) noexcept;
+    void run (Slot, juce::AudioPluginInstance&, juce::AudioBuffer<float>&, juce::MidiBuffer&) noexcept;
     bool detach (Slot);
     float measure (juce::AudioPluginInstance&);
+    void warmUp (juce::AudioPluginInstance&);
     void attach (Slot);
 
     juce::AudioPluginFormatManager formats;
     std::array<Item, numSlots> slots;
+    juce::AudioPlayHead* playHead = nullptr;
     double rate = 48000.0;
     int block = 512;
     std::atomic<bool> running { false };

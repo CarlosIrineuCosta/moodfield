@@ -37,6 +37,7 @@ void LoopMelody::reset() noexcept
 {
     seed = firstSeed;
     untilStep = 0.0;
+    starts = 0;
     last = 74;
     current.fill (-1);
     for (std::size_t i = 0; i < loops.size(); ++i)
@@ -46,6 +47,18 @@ void LoopMelody::reset() noexcept
             hit = static_cast<int> (random() % static_cast<unsigned> (lengths[i]));
     }
     loops[0].hits[0] = 1; // The first note comes soon.
+}
+
+Lead LoopMelody::lead() const noexcept
+{
+    Lead result { starts > 0 ? last : -1, -1, -1, starts };
+    for (const auto note : current)
+        if (note >= 0)
+        {
+            result.highest = std::max (result.highest, note);
+            result.lowest = result.lowest < 0 ? note : std::min (result.lowest, note);
+        }
+    return result;
 }
 
 void LoopMelody::setSingle (bool shouldBeSingle) noexcept
@@ -123,6 +136,7 @@ void LoopMelody::process (std::span<const int> chord, std::span<const int> other
             current[voice] = note; // A new note ends the old one.
             left[voice] = static_cast<double> (length) * rate;
             last = note;
+            ++starts;
         }
     }
 }

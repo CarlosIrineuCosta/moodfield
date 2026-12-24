@@ -2,6 +2,7 @@ add_library(moodfield-core STATIC
     src/AudioChoice.cpp
     src/ChordWalk.cpp
     src/ControlMap.cpp
+    src/CounterMelody.cpp
     src/DronePreview.cpp
     src/EnvConfig.cpp
     src/Fade.cpp
@@ -9,7 +10,9 @@ add_library(moodfield-core STATIC
     src/MasterStage.cpp
     src/NoteWeaver.cpp
     src/Parts.cpp
+    src/RunningLine.cpp
     src/SafetyStage.cpp
+    src/StepClock.cpp
     src/TestTone.cpp
     src/ToneMotion.cpp)
 target_include_directories(moodfield-core PUBLIC include)

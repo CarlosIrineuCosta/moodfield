@@ -8,16 +8,18 @@
 #include <moodfield/Fade.h>
 #include <moodfield/MasterStage.h>
 #include <moodfield/SafetyStage.h>
+#include <moodfield/StepClock.h>
 #include <moodfield/TestTone.h>
 
 #include "Track.h"
+#include "TrackWorkers.h"
 
 /** Owns the audio device and the master path. Call every public method on the message thread. */
 class AudioEngine final : private juce::AudioIODeviceCallback
 {
 public:
     /** A test engine runs the full path but sends silence to the device. */
-    explicit AudioEngine (bool isTest);
+    AudioEngine (bool isTest, bool useSeveralCores);
     ~AudioEngine() override;
 
     juce::String open (const juce::String& type, const juce::String& device, double sampleRate, int bufferSize);
@@ -32,6 +34,7 @@ public:
 
     int getMood() const noexcept { return mood; }
     float getSpeed() const noexcept { return speed; }
+    double getTempo() const noexcept { return moodfield::StepClock::tempoOf (speed); }
     bool isMuted() const noexcept { return muted; }
     bool tracksPlay() const noexcept { return wantSound && source == Source::plugins && ! onlyKeys; }
     void nextChord() noexcept { chordWanted = true; }
@@ -69,6 +72,9 @@ public:
     PluginRack& masterRack() noexcept { return masterEffects; }
     std::array<juce::var, PluginRack::numSlots> masterMissing; // Like Track::missing.
 
+    /** The notes and controls since the last start, for a MIDI file. */
+    Take take;
+
     /** The track that a MIDI keyboard plays. */
     std::atomic<int> keyboardTrack { 0 };
     juce::var describe();
@@ -97,12 +103,26 @@ private:
     int dropouts();
     double seconds() const;
 
+    /** Tells every plugin the tempo and the place in the piece. */
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override;
+        std::atomic<double> tempo { 100.0 }, beats { 0.0 }, rate { 48000.0 };
+        std::atomic<bool> playing { false };
+    };
+    PlayHead playHead; // It must outlive the plugins.
+    void recordControls();
+
     PluginRack masterEffects;
     std::array<Track, numTracks> tracks; // They must outlive the device manager.
+    const Track::Block* blockNow = nullptr; // For the helpers.
+    TrackWorkers workers;
     Manager manager;
     const bool testMode;
     int xRunsAtStart = 0;
     int quietReadings = 0;
+    int dropoutsLogged = 0;
+    void logDropouts();
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
     // Shared between the threads.
@@ -120,6 +140,7 @@ private:
     std::atomic<bool> masterOpen { true }, masterClosed { false };
     std::atomic<int> lateCallbacks { 0 };
     std::atomic<double> longestGapMs { 0.0 };
+    std::atomic<double> slowestBlockMs { 0.0 }, recentGapMs { 0.0 }, budgetMs { 0.0 };
     std::atomic<juce::int64> samplesPlayed { 0 };
     std::atomic<juce::uint64> badSamples { 0 };
     std::atomic<bool> resetCounters { false };
@@ -129,6 +150,7 @@ private:
     moodfield::TestTone tone;
     moodfield::DronePreview drone;
     moodfield::ChordWalk chords;
+    moodfield::StepClock clock;
     std::array<std::vector<float>, 2> mix;
     float masterGate = 1.0f;
     bool toneIsClear = true;

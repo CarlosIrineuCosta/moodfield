@@ -8,9 +8,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { type AudioState, type Bank, type ControlState, listen, type Meters, type MidiState, type PluginState, type RackState, send } from './bridge';
-import { AllTracks, Bar, Choice, clock, Hardware, LedMeter, moods, reading, SkinSwitch, Switcher } from './controls';
+import { AllTracks, Bar, Choice, clock, Hardware, LedMeter, moods, reading, speedText, Switcher } from './controls';
 import { ControllerPanel, Setup, SoundBrowser } from './panels';
 import { Piano } from './piano';
+import { SchemeSwitch } from './schemes';
 import { MasterInserts, Tracks } from './tracks';
 
 /** Always visible: what makes the sound safe, and the controls for the whole piece. */
@@ -43,7 +44,7 @@ function TopBar({ meters, ready, hasInstrument, last }: { meters?: Meters; ready
           onChange={(index) => send({ name: 'mood', index: Number(index) })} />
         <button id="next-chord" disabled={!active} onClick={() => send({ name: 'nextChord' })}>Next chord</button>
         <div className="top-bars">
-          <Bar id="speed" control="speed" kind="speed" value={Math.log2(meters?.speed ?? 1)} onChange={(value) => send({ name: 'speed', value: 2 ** value })} />
+          <Bar id="speed" control="speed" kind="speed" note={speedText(meters)} value={Math.log2(meters?.speed ?? 1)} onChange={(value) => send({ name: 'speed', value: 2 ** value })} />
           <AllTracks kind="movement" meters={meters} />
           <AllTracks kind="brightness" meters={meters} />
         </div>
@@ -58,7 +59,7 @@ function TopBar({ meters, ready, hasInstrument, last }: { meters?: Meters; ready
   );
 }
 
-function SessionBar({ rack }: { rack?: RackState }) {
+function SessionBar({ rack, take }: { rack?: RackState; take: number }) {
   const [name, setName] = useState<string>();
   const text = name ?? rack?.session ?? '';
   const exists = rack?.sessions.includes(text.trim());
@@ -68,6 +69,7 @@ function SessionBar({ rack }: { rack?: RackState }) {
       <button id="save-session" disabled={!text.trim() || !!rack?.loading} onClick={() => { send({ name: 'saveSession', session: text.trim() }); setName(undefined); }}>{exists ? 'Save again' : 'Save'}</button>
       <Choice id="open-session" label="Open a session" hideLabel value="" placeholder={rack?.sessions.length ? 'Open a session' : 'No saved session'} disabled={!rack?.sessions.length || !!rack.loading}
         options={(rack?.sessions ?? []).map((s) => ({ value: s, text: s }))} onChange={(session) => { setName(undefined); send({ name: 'openSession', session }); }} />
+      <button id="save-midi" disabled={take <= 0} title="The notes and controls since the last start" onClick={() => send({ name: 'saveMidi' })}>Save MIDI <span>{clock(take)}</span></button>
     </section>
   );
 }
@@ -111,18 +113,19 @@ function App() {
         {state.error && <p className="error" role="alert">{state.error}</p>}
         {rack?.loading && <p id="loading" role="status">Loading {rack.loading}</p>}
         {rack?.error && <p className="error" role="alert">{rack.error}</p>}
+        {rack?.notice && <p id="notice" role="status">{rack.notice}</p>}
         <Tabs.Root value={tab} onValueChange={setTab}>
           <div className="tab-row">
             <Tabs.List className="tabs" aria-label="Pages">
               {[['play', 'Play'], ['sounds', 'Surge sounds'], ['controller', 'Controller'], ['setup', 'Setup']].map(([value, text]) =>
                 <Tabs.Trigger key={value} value={value} id={`tab-${value}`}>{text}</Tabs.Trigger>)}
             </Tabs.List>
-            <SkinSwitch />
+            <SchemeSwitch />
           </div>
           {/* The keyboard must work on every page, so this page stays alive. */}
           <Tabs.Content value="play" className="page" forceMount>
-            <SessionBar rack={rack} />
-            {meters && <Tracks meters={meters} rack={rack} library={library} selected={selected} onSelect={setSelected} />}
+            <SessionBar rack={rack} take={meters?.takeSeconds ?? 0} />
+            {meters && <Tracks meters={meters} modes={state.modes} rack={rack} library={library} selected={selected} onSelect={setSelected} />}
             <MasterInserts rack={rack} library={library} />
             <Piano meters={meters} track={selected} instrument={mine?.sound || mine?.slots[0]} />
           </Tabs.Content>

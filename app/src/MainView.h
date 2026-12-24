@@ -16,7 +16,7 @@ class MainView final : public juce::Component, private juce::Timer
 {
 public:
     MainView (AudioEngine&, MidiMonitor&, PluginLibrary&, SessionStore&, ControlSurface&, SpaceLinks&, const AppFolders&);
-    ~MainView() override { session.onProgress = nullptr; links.onChange = nullptr; }
+    ~MainView() override;
     void resized() override { browser.setBounds (getLocalBounds()); }
 
 private:
@@ -26,6 +26,8 @@ private:
     void sendState();
     void sendRack (const juce::String& loading = {});
     void sendRackNow();
+    void sendSchemes();
+    juce::String saveTake (bool automatic);
     void setTrack (Track&, const juce::String& key, const juce::var& value);
     void loadPlugin (bool onMaster, int trackIndex, PluginRack::Slot, const juce::String& id);
     void playSound (int trackIndex, const juce::String& id);
@@ -41,7 +43,9 @@ private:
     SpaceLinks& links;
     SoundBanks banks;
     const AppFolders& folders;
-    juce::String error, rackError, loadingNow;
+    juce::String error, rackError, notice, loadingNow;
+    juce::Time schemesTime;
+    int ticks = 0;
     bool wasPlaying = false;
     juce::WebBrowserComponent browser;
 };
