@@ -161,7 +161,13 @@ try {
   for (let i = 0; i < 12; ++i) { await cc(65 + i, 127); if (i >= 8) await cc(65 + i, 0); await sleep(60); }
   check(await until(`${learnText} === 'Turn the knob for Brightness: Track 1'`), 'twelve buttons are linked');
   for (let i = 0; i < 15; ++i) { await cc(81 + i, 64); await sleep(60); }
-  check(await until(`${learnText} === '35 of 35 controls are linked'`), 'all controls are linked');
+  check(await until(`${learnText} === 'Turn the knob for Density: Track 1'`), 'the set-up asks for the new controls');
+  await run(`document.querySelector('#stop-learn').click()`);
+  check(await until(`${learnText} === '35 of 43 controls are linked'`), 'the set-up can stop early');
+  await run(`document.querySelector('#learn-rest').click()`);
+  check(await until(`${learnText} === 'Turn the knob for Density: Track 1'`), 'the set-up continues at the first new control');
+  for (let i = 0; i < 8; ++i) { await cc(97 + i, 64); await sleep(60); }
+  check(await until(`${learnText} === '43 of 43 controls are linked'`), 'all controls are linked');
   await sleep(700);
   await cc(1, 127);
   await cc(81, 0);
@@ -180,7 +186,7 @@ try {
   check(await until(`window.__controls?.sent.includes('CC 70 = 127, channel 2')`), 'a change on the screen goes back to the controller');
   await run(`document.querySelectorAll('.track-solo')[1].click()`);
   check(await until(`document.querySelectorAll('.track-solo')[1].getAttribute('aria-pressed') === 'false'`), 'Solo goes off again');
-  check(JSON.parse(readFileSync(join(data, 'controls.json'), 'utf8')).length === 35, 'the links are saved');
+  check(JSON.parse(readFileSync(join(data, 'controls.json'), 'utf8')).length === 43, 'the links are saved');
   await setVolume(-10);
 
   await call('Page.reload');
@@ -276,7 +282,7 @@ try {
     await sleep(500);
     await load('Surge XT Effects');
     check(await until(`document.querySelector('#slot-1').textContent === 'Surge XT Effects'`, 30000), 'the effect loads');
-    await run(`document.querySelectorAll('.rack button:first-of-type').forEach((b) => b.click())`);
+    await run(`document.querySelectorAll('.sounds .rack button:first-of-type').forEach((b) => b.click())`);
     await sleep(4000);
     await run(`${plugins}.click()`);
     level = -Infinity;
@@ -291,6 +297,7 @@ try {
     const notesOf = (track) => `document.querySelectorAll('.strip')[${track}].querySelector('.sounding').textContent`;
     const shown = `document.querySelector('#sounding').textContent`;
     const names12 = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+    const setFader = (id, value) => run(`(() => { const s = document.querySelector('#${id}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, ${value}); s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()`);
     const chordNotes = async () => ((await run(shown)).split(' plays ')[1] ?? '').split(/\s+/).filter(Boolean);
     if (part === 'play') {
     const moodButton = (i) => `document.querySelectorAll('.mood')[${i}]`;
@@ -391,7 +398,19 @@ try {
     check(await until(`${shown}.endsWith('plays C4')`), 'Page Up moves the keys up one octave');
     await run(`window.dispatchEvent(new Event('blur'))`);
     check(await until(`${shown}.includes('silent')`), 'leaving the window ends the notes');
+    await run(`${plugins}.click()`);
+    // An old note can still overlap a new one.
+    for (const [density, least, most] of [[0, 1, 1], [0.34, 3, 3], [1, 5, 8]]) {
+      await setFader('density', density);
+      await sleep(1500);
+      const count = (await chordNotes()).length;
+      check(count >= least && count <= most, `density ${density * 100} % plays ${count} notes of the chord`);
+    }
+    await setFader('density', 0.5);
+    await run(`${plugins}.click()`);
+    await sleep(800);
     await choose('.strip select', 'single');
+    check(await until(`!!document.querySelector('#length')`), 'single notes have a length');
     await run(`${plugins}.click()`);
     let most = 0;
     for (let i = 0; i < 60; ++i) { most = Math.max(most, (await chordNotes()).length); await sleep(100); }
@@ -458,6 +477,26 @@ try {
     console.log(`       three synths: load ${await run(`document.querySelectorAll('dd')[2].textContent`)}, dropouts ${await run(`document.querySelector('#dropouts').textContent`)}`);
     check((await run(`document.querySelector('#dropouts').textContent`)) === '0', 'no dropout with three synths');
 
+    // The meter, a master effect and the reverb slot.
+    check(await run(`/^-?[0-9.]+ dB$/.test(document.querySelector('#mix-peak').textContent)`), `the meter shows the mix (${await run(`document.querySelector('#mix-peak').textContent`)})`);
+    await run(`document.querySelector('#add-master').click()`);
+    check(await until(`document.querySelector('#plugin-place').value === 'master'`), 'the plugin list loads on the master');
+    await load('Surge XT Effects');
+    check(await until(`document.querySelector('#master-1').textContent === 'Surge XT Effects'`, 30000), 'a master effect loads');
+    await choose('#plugin-place', 'reverb');
+    await load('Surge XT Effects');
+    check(await until(`document.querySelector('#slot-3').textContent === 'Surge XT Effects'`, 30000), 'an effect loads in the reverb slot');
+    console.log(`       ${await run(`document.querySelector('#space-link').textContent`)}`);
+    await setFader('space', 0.7);
+    check(await until(`document.querySelector('#space').parentElement.querySelector('output').textContent === '70 %'`), 'Space works with a reverb');
+    await sleep(700);
+    check(await run(`document.querySelector('#space').value === '0.7'`), 'Space stays where the player leaves it');
+    await run(`document.querySelector('#learn-space').click()`);
+    check(await until(`document.querySelector('#space-link').textContent.includes('move the control')`), 'Learn Space waits for a control');
+    await run(`document.querySelector('#learn-space').click()`);
+    check(await until(`!document.querySelector('#space-link').textContent.includes('move the control')`), 'Learn Space can stop');
+    check((await loudest(0)) > 0.05, 'the tracks still play through the master effect');
+
     const listed = `document.querySelectorAll('.plugins .load').length`;
     await choose('#plugin-kind', 'Instrument');
     check(await until(`${listed} === 1`), 'the type filter shows one instrument');
@@ -494,7 +533,7 @@ try {
     await until(`${names3}.includes('Drone Music')`, 10000);
     await pick(0);
     await sleep(200);
-    await run(`document.querySelectorAll('.rack button:last-of-type')[1].click()`);
+    await run(`document.querySelectorAll('.sounds .rack button:last-of-type')[1].click()`);
     check(await until(`document.querySelector('#slot-1').textContent === 'Empty'`), 'an effect can be removed');
     await choose('#open-session', 'Test A');
     await sleep(500);
@@ -503,15 +542,28 @@ try {
     await sleep(500);
     await save('Test B');
     const [a, b] = [read('Test A'), read('Test B')];
+    check(a.master[1]?.name === 'Surge XT Effects' && b.master[1]?.name === 'Surge XT Effects' && b.tracks[2].slots[3]?.name === 'Surge XT Effects', 'the master effect and the reverb are in the session');
     // Two things may differ: the date of the scan, and the size of a synth window that was open.
     for (const s of [a, b]) {
-      for (const slot of s.tracks.flatMap((t) => t.slots).filter(Boolean)) slot.plugin = slot.plugin.replace(/infoUpdateTime="\w+"/, '');
+      for (const slot of [...s.tracks.flatMap((t) => t.slots), ...s.master].filter(Boolean)) slot.plugin = slot.plugin.replace(/infoUpdateTime="\w+"/, '');
       delete s.tracks[0].slots[0].state;
     }
     const differ = a.tracks.flatMap((t, i) => Object.keys(t).filter((k) => JSON.stringify(t[k]) !== JSON.stringify(b.tracks[i][k])).map((k) => `track ${i + 1} ${k}`));
     check(differ.length === 0 && a.speed === b.speed && a.mood === b.mood, `the plugins get exactly the same settings back (${differ.join(', ') || 'no difference'})`);
 
     check((await run(`document.querySelector('#dropouts').textContent`)) === '0', `no dropout while a session opens (${await run(`document.querySelector('#dropouts').textContent`)})`);
+
+    // A session from before the reverb slot and the master.
+    const old = read('Test A');
+    delete old.master;
+    for (const track of old.tracks) { track.slots.length = 3; delete track.density; delete track.length; }
+    old.tracks[1].slots[2] = { ...old.tracks[0].slots[1], plugin: old.tracks[0].slots[1].plugin.replace(/category="[^"]*"/, 'category="Fx|Reverb"') };
+    writeFileSync(join(data, 'sessions', 'Old.json'), JSON.stringify(old));
+    await run(`window.__JUCE__.backend.emitEvent('command', { name: 'openSession', session: 'Old' })`);
+    await sleep(500);
+    await pick(1);
+    check(await until(`!document.querySelector('#loading') && document.querySelector('#slot-3').textContent === 'Surge XT Effects' && document.querySelector('#slot-2').textContent === 'Empty' && document.querySelector('#master-1').textContent === 'Empty'`, 40000), 'an older session opens, and its reverb moves to the reverb slot');
+    await pick(0);
 
     await restart();
     check(await until(`!!document.querySelector('.strip') && !document.querySelector('#loading') && ${names3} === 'Fade To Black|Basic Pad|Crystals|Empty' && ${panOf(1)} === '50 L'`, 40000), 'the session comes back after a restart');

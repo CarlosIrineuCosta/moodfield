@@ -37,11 +37,11 @@ Keep the clone and the build on a local disk. Do not build on a network share.
 ### Signal path
 
 ```text
-Layer 1..4:  VST3 instrument -> insert effect -> level/pan -+-> master bus
-                                                           +-> shared send
-Shared send: VST3 effect (delay or reverb) ----------------> master bus
-Master bus:  safety limiter -> master volume -> mute -> ASIO outputs 1-2
+Layer 1..4:  VST3 instrument -> effect 1 -> effect 2 -> reverb -> tone -> level/pan -> master bus
+Master bus:  insert 1 -> insert 2 -> insert 3 -> level meter -> safety limiter -> master volume -> mute -> ASIO outputs 1-2
 ```
+
+The owner removed the shared reverb on 23 December 2026, because it made every sound muddy. Each track now has its own reverb slot, and Space moves the dry and wet control of that plugin. The app finds this control by its name, or the player teaches it once. For a plugin without such a control, the app mixes the sound before and after the plugin. A shared send can return later if the owner wants it.
 
 ### Repository layout
 
@@ -85,7 +85,7 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 
 The owner approved this order on 23 December 2026, after the first plugin session. It replaces the order of the items in M1 to M3. The items and gates themselves stay, unless this list changes them.
 
-1. **One good pad.** A shortlist of Surge XT pads, a built-in long reverb, a small keyboard on the screen, and a display of every note that the app sends.
+1. **One good pad.** A shortlist of Surge XT pads, a small keyboard on the screen, and a display of every note that the app sends.
 2. **Knobs that make sense.** Brightness, Movement, Space, Low octave and Level for each sound, on the screen and on the BCR2000.
 3. **Save everything.** Plugins, presets, effects and knobs return after a restart.
 4. **Four tracks.** Each track has an instrument, two or more effects, level, pan, mute and solo. The BCR2000 gets one column for each track.
@@ -97,7 +97,7 @@ The owner approved this order on 23 December 2026, after the first plugin sessio
 
 The owner asked for steps 7 to 9 on 23 December 2026. Their order is still open.
 
-State on 23 December 2026: steps 1, 3 and 4 work in the app. Step 2 has Movement, Brightness, Space and Level on the screen and on a controller. The link to the BCR2000 passed a test with simulated messages, but not yet a test on the real unit. Low octave is still open. The owner likes the sound of the four tracks.
+State on 23 December 2026: steps 1, 3 and 4 work in the app. Step 2 has Movement, Brightness, Space, Density, Note length and Level on the screen and on a controller. The owner linked a real BCR2000, and its LED rings follow the screen. Low octave is still open. The owner likes the sound of the four tracks.
 
 The mood engine of M3 follows step 6. The app keeps its own small mixer. It borrows ideas, but no code, from DAW projects.
 
@@ -137,7 +137,7 @@ In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 
 - [ ] Do not write presets or SysEx to the BCR2000.
 - [ ] Save the control map in the session and as a separate JSON file.
 
-The four tracks came before the mood engine, so the first map has 35 roles: Level, Pan, Brightness, Movement, Space, Mute and Solo for each track, then Master volume, Speed, Mood, Mute everything, Start and stop, Next chord and Panic. The app stores this map in its own file. The table below is the plan for the mood engine.
+The four tracks came before the mood engine, so the first map has 43 roles: Level, Pan, Brightness, Movement, Space, Density, Note length, Mute and Solo for each track, then Master volume, Speed, Mood, Mute everything, Start and stop, Next chord and Panic. The app stores this map in its own file. The table below is the plan for the mood engine.
 
 Default roles, assigned by MIDI learn:
 

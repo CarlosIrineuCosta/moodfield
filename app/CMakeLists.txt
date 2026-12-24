@@ -20,6 +20,7 @@ target_sources(moodfield PRIVATE
     src/PluginRack.cpp
     src/SessionStore.cpp
     src/SoundBanks.cpp
+    src/SpaceLinks.cpp
     src/Track.cpp)
 
 target_compile_definitions(moodfield PRIVATE

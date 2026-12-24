@@ -16,6 +16,7 @@ void ToneMotion::prepare (double sampleRate) noexcept
     rate = std::max (8000.0, sampleRate);
     brightnessNow = brightness;
     movementNow = movement;
+    untouched = brightness > 0.995f && movement < 0.005f ? 1.0f : 0.0f;
     reset();
 }
 
@@ -58,6 +59,8 @@ void ToneMotion::process (float* left, float* right, int numSamples) noexcept
         brightnessNow += (brightness - brightnessNow) * follow;
         movementNow += (movement - movementNow) * follow;
 
+        untouched += ((brightness > 0.995f && movement < 0.005f ? 1.0f : 0.0f) - untouched) * follow;
+
         const auto tone = next (drifts[0], 4.0f, 9.0f);
         const auto place = next (drifts[1], 5.0f, 13.0f);
         const auto level = next (drifts[2], 3.0f, 8.0f);
@@ -86,7 +89,7 @@ void ToneMotion::process (float* left, float* right, int numSamples) noexcept
                 ic1 = 2.0f * v1 - ic1;
                 ic2 = 2.0f * v2 - ic2;
                 gain[side] += gainStep;
-                data[side][i] = v2 * gain[side];
+                data[side][i] = (v2 + untouched * (input - v2)) * gain[side];
             }
         }
     }

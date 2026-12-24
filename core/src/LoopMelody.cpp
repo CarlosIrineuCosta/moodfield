@@ -57,6 +57,13 @@ void LoopMelody::setSingle (bool shouldBeSingle) noexcept
     }
 }
 
+void LoopMelody::setDensity (float density) noexcept
+{
+    const auto x = std::isfinite (density) ? std::clamp (density, 0.0f, 1.0f) : 0.5f;
+    hitsUsed = 2 + static_cast<std::size_t> (std::lround (std::max (0.0f, x - 0.5f) * 8.0f));
+    chance = static_cast<unsigned> (std::lround (10.0f + 180.0f * std::min (x, 0.5f)));
+}
+
 int LoopMelody::choose (std::size_t loop, std::span<const int> chord, std::span<const int> others) noexcept
 {
     const auto low = single ? 62 : lowest[loop], high = single ? 86 : low + 11;
@@ -86,10 +93,11 @@ void LoopMelody::process (std::span<const int> chord, std::span<const int> other
     // A new chord or mood can make an old note wrong, so that note ends at once.
     for (std::size_t i = 0; i < loops.size(); ++i)
         if (current[i] >= 0 && (clashesWith (current[i], chord) || clashesWith (current[i], others)))
-        {
             current[i] = -1;
-            loops[i].stepsLeft = 0;
-        }
+
+    for (std::size_t i = 0; i < current.size(); ++i)
+        if (current[i] >= 0 && (left[i] -= numSamples) <= 0.0)
+            current[i] = -1;
 
     const auto pace = std::isfinite (speed) ? std::clamp (static_cast<double> (speed), 0.25, 8.0) : 1.0;
     if (chord.empty() || (untilStep -= numSamples / rate * pace) > 0.0)
@@ -101,24 +109,19 @@ void LoopMelody::process (std::span<const int> chord, std::span<const int> other
     {
         auto& loop = loops[i];
         const auto voice = single ? std::size_t { 0 } : i;
-        if (loop.stepsLeft > 0 && --loop.stepsLeft == 0)
-            current[voice] = -1;
-
         if (++loop.position >= lengths[i])
         {
             loop.position = 0;
             if (random() % 10 < 3) // Now and then a loop moves one note.
-                loop.hits[random() % 2] = static_cast<int> (random() % static_cast<unsigned> (lengths[i]));
+                loop.hits[random() % hitsUsed] = static_cast<int> (random() % static_cast<unsigned> (lengths[i]));
         }
-        if (loop.stepsLeft > 0 || std::find (loop.hits.begin(), loop.hits.end(), loop.position) == loop.hits.end())
+        const auto end = loop.hits.begin() + static_cast<std::ptrdiff_t> (hitsUsed);
+        if (std::find (loop.hits.begin(), end, loop.position) == end || random() % 100 >= (single ? chance * 6 / 10 : chance))
             continue;
         if (const auto note = choose (i, chord, others); note >= 0)
         {
-            if (single)
-                for (auto& other : loops)
-                    other.stepsLeft = 0; // The new note ends the old one.
-            current[voice] = note;
-            loop.stepsLeft = single ? 7 : 4;
+            current[voice] = note; // A new note ends the old one.
+            left[voice] = static_cast<double> (length) * rate;
             last = note;
         }
     }

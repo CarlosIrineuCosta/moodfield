@@ -26,6 +26,8 @@ export interface TrackMeters {
   space: number;
   movement: number;
   brightness: number;
+  density: number;
+  length: number;
   peakDb: number;
   sounding: number[];
 }
@@ -41,6 +43,8 @@ export interface Meters {
   speed: number;
   volumeDb: number;
   peakDb: number;
+  mixDb: number[]; // Left and right, before the limiter.
+  limitDb: number; // What the limiter takes away.
   load: number;
   dropouts: number;
   seconds: number;
@@ -63,8 +67,10 @@ export interface PluginState {
 }
 
 export interface RackState {
-  // Three slots: the instrument and two effects. A missing plugin is saved, but it did not load.
-  tracks: { sound: string; soundId: string; slots: string[]; missing: string[] }[];
+  // Four slots: the instrument, two effects and the reverb. The first slot of the master stays empty. A missing plugin is saved, but it did not load.
+  tracks: { sound: string; soundId: string; slots: string[]; missing: string[]; spaceLink: string; learningSpace: boolean }[];
+  master: string[];
+  masterMissing: string[];
   loading: string;
   error: string;
   session: string;
@@ -83,13 +89,14 @@ export type Command =
   | { name: 'start'; source: 'tone' | 'drone' | 'plugins' }
   | { name: 'mood'; index: number }
   | { name: 'panic' | 'scanPlugins' | 'cancelScan' }
-  | { name: 'loadPlugin'; track: number; id: string }
-  | { name: 'openPlugin' | 'removePlugin'; track: number; slot: number }
+  | { name: 'loadPlugin'; place: 'track' | 'reverb' | 'master'; track: number; id: string }
+  | { name: 'openPlugin' | 'removePlugin'; track: number; slot: number; master?: boolean }
+  | { name: 'learnSpace' | 'selectTrack'; track: number }
   | { name: 'retryPlugin'; file: string }
   | { name: 'mute'; value: boolean }
   | { name: 'track'; track: number; key: 'notes'; value: Notes }
   | { name: 'track'; track: number; key: 'mute' | 'solo'; value: boolean }
-  | { name: 'track'; track: number; key: 'level' | 'pan' | 'space' | 'movement' | 'brightness'; value: number }
+  | { name: 'track'; track: number; key: 'level' | 'pan' | 'space' | 'movement' | 'brightness' | 'density' | 'length'; value: number }
   | { name: 'saveSession' | 'openSession'; session: string }
   | { name: 'key'; track: number; note: number; down: boolean }
   | { name: 'nextChord' }

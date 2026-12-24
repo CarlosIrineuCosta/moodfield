@@ -8,7 +8,6 @@
 #include <moodfield/Fade.h>
 #include <moodfield/MasterStage.h>
 #include <moodfield/SafetyStage.h>
-#include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
 
 #include "Track.h"
@@ -63,6 +62,15 @@ public:
     /** The other tracks keep playing during a change. */
     juce::String loadPlugin (Track&, PluginRack::Slot, const juce::PluginDescription&, const juce::MemoryBlock& state = {});
     void removePlugin (Track&, PluginRack::Slot);
+
+    /** Three effects for the whole mix, before the limiter and the master volume. */
+    juce::String loadMasterPlugin (PluginRack::Slot, const juce::PluginDescription&, const juce::MemoryBlock& state = {});
+    void removeMasterPlugin (PluginRack::Slot);
+    PluginRack& masterRack() noexcept { return masterEffects; }
+    std::array<juce::var, PluginRack::numSlots> masterMissing; // Like Track::missing.
+
+    /** The track that a MIDI keyboard plays. */
+    std::atomic<int> keyboardTrack { 0 };
     juce::var describe();
 
     /** Also resets the peak, so call it from one place only. */
@@ -84,10 +92,12 @@ private:
     void startSource (Source);
     bool hasInstrument() const;
     void fadeOutAndWait();
+    void closeMaster();
     int driverXRuns();
     int dropouts();
     double seconds() const;
 
+    PluginRack masterEffects;
     std::array<Track, numTracks> tracks; // They must outlive the device manager.
     Manager manager;
     const bool testMode;
@@ -105,6 +115,9 @@ private:
     std::atomic<float> speed { 1.0f };
     std::atomic<float> volumeDb { moodfield::MasterStage::startDb };
     std::atomic<float> peak { 0.0f };
+    std::array<std::atomic<float>, 2> mixPeak {};  // Before the limiter.
+    std::atomic<float> limiterGain { 1.0f };
+    std::atomic<bool> masterOpen { true }, masterClosed { false };
     std::atomic<int> lateCallbacks { 0 };
     std::atomic<double> longestGapMs { 0.0 };
     std::atomic<juce::int64> samplesPlayed { 0 };
@@ -116,11 +129,11 @@ private:
     moodfield::TestTone tone;
     moodfield::DronePreview drone;
     moodfield::ChordWalk chords;
-    std::array<std::vector<float>, 2> dry, send;
-    moodfield::SpaceReverb reverb;
-    bool tailIsEmpty = true;
+    std::array<std::vector<float>, 2> mix;
+    float masterGate = 1.0f;
+    bool toneIsClear = true;
     bool panicSent = false;
-    void playTracks (bool playing, int numSamples) noexcept; // Fills dry and send.
+    void playTracks (bool playing, int numSamples) noexcept; // Fills the mix.
     moodfield::SafetyStage safety;
     moodfield::MasterStage master;
     juce::int64 lastCallback = 0;

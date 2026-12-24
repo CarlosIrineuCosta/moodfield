@@ -8,8 +8,8 @@ add_library(moodfield-core STATIC
     src/LoopMelody.cpp
     src/MasterStage.cpp
     src/NoteWeaver.cpp
+    src/Parts.cpp
     src/SafetyStage.cpp
-    src/SpaceReverb.cpp
     src/TestTone.cpp
     src/ToneMotion.cpp)
 target_include_directories(moodfield-core PUBLIC include)

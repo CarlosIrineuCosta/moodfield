@@ -27,11 +27,11 @@ PluginRack::PluginRack()
 
 PluginRack::~PluginRack()
 {
-    for (auto slot : { effect2, effect1, instrument })
+    for (auto slot : { effect3, effect2, effect1, instrument })
         remove (slot);
 }
 
-String PluginRack::load (Slot slot, const PluginDescription& description, const MemoryBlock& state)
+String PluginRack::load (Slot slot, const PluginDescription& description, const MemoryBlock& state, const std::function<void()>& beforeChange)
 {
     String error;
     auto plugin = formats.createPluginInstance (description, rate, block, error);
@@ -46,8 +46,12 @@ String PluginRack::load (Slot slot, const PluginDescription& description, const 
     if (! state.isEmpty())
         plugin->setStateInformation (state.getData(), (int) state.getSize());
 
+    if (beforeChange)
+        beforeChange();
     remove (slot);
     slots[slot].plugin = std::move (plugin);
+    slots[slot].restored = ! state.isEmpty();
+    ++slots[slot].revision;
     attach (slot);
     return {};
 }
@@ -71,6 +75,7 @@ void PluginRack::remove (Slot slot)
     item.window.reset();
     if (item.plugin == nullptr)
         return;
+    ++item.revision;
     if (detach (slot))
         item.plugin.reset();
     else
@@ -215,6 +220,46 @@ void PluginRack::restart()
             attach (slot);
 }
 
+/** Each effect works on its own buffer, because a plugin can have more than two channels. */
+void PluginRack::runEffects (float* const* audio, int numSamples) noexcept
+{
+    for (auto slot : { effect1, effect2, effect3 })
+    {
+        auto* effect = slots[slot].live.load();
+        auto& buffer = slots[slot].buffer;
+        if (effect == nullptr || numSamples > buffer.getNumSamples())
+            continue;
+
+        AudioBuffer<float> through (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), numSamples);
+        through.clear();
+        for (int c = 0; c < 2; ++c)
+            through.copyFrom (c, 0, audio[c], numSamples);
+        noMidi.clear();
+        effect->processBlock (through, noMidi);
+        if (effect->getMainBusNumOutputChannels() == 1)
+            through.copyFrom (1, 0, through, 0, 0, numSamples);
+
+        const auto from = slot == reverb ? reverbMixNow : 1.0f;
+        const auto to = slot == reverb ? reverbMix.load() : 1.0f;
+        if (slot == reverb)
+            reverbMixNow = to;
+        for (int c = 0; c < 2; ++c)
+        {
+            const auto* wet = through.getReadPointer (c);
+            if (from >= 1.0f && to >= 1.0f)
+            {
+                FloatVectorOperations::copy (audio[c], wet, numSamples);
+                continue;
+            }
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const auto mix = from + (to - from) * (float) (i + 1) / (float) numSamples;
+                audio[c][i] += mix * (wet[i] - audio[c][i]);
+            }
+        }
+    }
+}
+
 const float* const* PluginRack::process (MidiBuffer& midi, int numSamples) noexcept
 {
     const float* const* result = nullptr;
@@ -227,28 +272,16 @@ const float* const* PluginRack::process (MidiBuffer& midi, int numSamples) noexc
         player->processBlock (view, midi);
         if (player->getMainBusNumOutputChannels() == 1)
             view.copyFrom (1, 0, view, 0, 0, numSamples);
+        runEffects (view.getArrayOfWritePointers(), numSamples);
         result = source.getArrayOfReadPointers();
-
-        auto* previous = &source;
-        for (auto slot : { effect1, effect2 })
-        {
-            auto* insert = slots[slot].live.load();
-            auto& target = slots[slot].buffer;
-            if (insert == nullptr || numSamples > target.getNumSamples())
-                continue;
-
-            AudioBuffer<float> through (target.getArrayOfWritePointers(), target.getNumChannels(), numSamples);
-            through.clear();
-            for (int c = 0; c < 2; ++c)
-                through.copyFrom (c, 0, *previous, c, 0, numSamples);
-            noMidi.clear();
-            insert->processBlock (through, noMidi);
-            if (insert->getMainBusNumOutputChannels() == 1)
-                through.copyFrom (1, 0, through, 0, 0, numSamples);
-            previous = &target;
-            result = target.getArrayOfReadPointers();
-        }
     }
     ++passes;
     return result;
+}
+
+void PluginRack::processEffects (float* left, float* right, int numSamples) noexcept
+{
+    const std::array<float*, 2> audio { left, right };
+    runEffects (audio.data(), numSamples);
+    ++passes;
 }

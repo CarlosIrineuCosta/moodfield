@@ -29,3 +29,12 @@ The core tests check this in every mood and while the mood changes.
 ## What is different
 
 Moodfield differs in one way. The player changes the music by hand, with keys, chords and knobs. The automatic part only fills in.
+
+## Movement and long notes inside the presets
+
+Read from the saved Surge XT settings on 23 December 2026, after the owner heard a "meow" and a note that would not end.
+
+- Three places can move a sound: the preset itself, an effect with its own LFO (MetaFilter, MetaFlanger), and the Movement control of Moodfield.
+- "Basic Pad" sweeps its low-pass filter by about three octaves with one of its own LFOs.
+- An envelope with sustain at 0 still sounds until its decay ends. The decay of Surge XT goes up to 32 seconds.
+- Movement and Brightness start neutral on a new track. At Movement 0 and Brightness 100 %, the sound of the instrument passes unchanged.

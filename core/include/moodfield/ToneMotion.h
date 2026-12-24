@@ -6,6 +6,7 @@
 namespace moodfield
 {
 /** A soft low-pass filter that moves by itself. It gives every instrument the same two controls.
+    Full brightness without movement leaves the sound as it is.
     Movement lets the tone, the position and the level drift, each at its own slow pace.
     It never allocates and never locks. */
 class ToneMotion
@@ -34,6 +35,7 @@ private:
     std::array<Drift, 3> drifts {};
     std::array<std::array<float, 2>, 2> state {};
     std::array<float, 2> gain { 1.0f, 1.0f };
+    float untouched = 0.0f; // 1 lets the sound pass without the filter.
     std::uint32_t seed = 1;
 };
 }

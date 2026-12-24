@@ -6,7 +6,8 @@
 #include "AudioEngine.h"
 #include "MidiMonitor.h"
 
-/** Connects a MIDI controller, such as the BCR2000, to the tracks and to the main controls. It sends only
+/** Connects a MIDI controller, such as the BCR2000, to the tracks and to the main controls. The keys of a MIDI
+    keyboard play the selected track. It sends only
     Control Change messages back, so it never changes what the controller stores. */
 class ControlSurface final : private juce::Timer
 {
@@ -49,6 +50,7 @@ private:
     std::map<juce::String, std::unique_ptr<juce::MidiOutput>> outputs; // By the name of the input port.
     juce::StringArray sentInTest;
     std::optional<std::size_t> lastLearning;
+    std::array<int, 128> keyTracks; // Where each key of a MIDI keyboard went down, or -1.
     int ticks = 0;
     bool changed = true;
     juce::MidiDeviceListConnection connection;

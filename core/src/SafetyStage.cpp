@@ -24,6 +24,8 @@ void SafetyStage::setBoostDb (float db) noexcept
 void SafetyStage::process (float* const* channels, int numChannels, int numSamples) noexcept
 {
     peak = 0.0f;
+    lowest = 1.0f;
+    input = {};
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -40,11 +42,14 @@ void SafetyStage::process (float* const* channels, int numChannels, int numSampl
                 ++bad;
             }
             loudest = std::max (loudest, std::abs (sample));
+            if (c < 2)
+                input[static_cast<std::size_t> (c)] = std::max (input[static_cast<std::size_t> (c)], std::abs (sample));
         }
 
         gain += (1.0f - gain) * release;
         if (loudest * gain > ceiling)
             gain = ceiling / loudest;
+        lowest = std::min (lowest, gain);
 
         for (int c = 0; c < numChannels; ++c)
         {

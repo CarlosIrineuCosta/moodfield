@@ -104,6 +104,8 @@ void MidiMonitor::add (const String& identifier, const MidiMessage& message)
             changed = true;
             if (message.isController() && controllers.size() < 4096)
                 controllers.push_back ({ port->name, message.getChannel(), message.getControllerNumber(), message.getControllerValue() });
+            if (message.isNoteOnOrOff() && notes.size() < 4096)
+                notes.push_back ({ port->name, message.getNoteNumber(), message.isNoteOn() });
         }
     }
 }
@@ -112,6 +114,12 @@ std::vector<MidiMonitor::Controller> MidiMonitor::takeControllers()
 {
     const ScopedLock sl (lock);
     return std::exchange (controllers, {});
+}
+
+std::vector<MidiMonitor::Note> MidiMonitor::takeNotes()
+{
+    const ScopedLock sl (lock);
+    return std::exchange (notes, {});
 }
 
 var MidiMonitor::takeChanges (bool evenIfUnchanged)

@@ -31,12 +31,13 @@ static std::optional<WebBrowserComponent::Resource> findResource (const String& 
     return {};
 }
 
-MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionStore& s, ControlSurface& c, const AppFolders& f)
+MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionStore& s, ControlSurface& c, SpaceLinks& k, const AppFolders& f)
     : engine (e),
       midi (m),
       library (l),
       session (s),
       controls (c),
+      links (k),
       folders (f),
       browser (WebBrowserComponent::Options()
                    .withBackend (WebBrowserComponent::Options::Backend::webview2)
@@ -53,10 +54,11 @@ MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionSto
         rackError = problem;
         sendRack (loading);
     };
+    links.onChange = [this] { sendRackNow(); };
     openSavedDevice();
     readBanks();
     browser.goToURL (WebBrowserComponent::getResourceProviderRoot());
-    startTimerHz (10);
+    startTimerHz (20);
 }
 
 void MainView::openSavedDevice()
@@ -115,7 +117,18 @@ void MainView::handleCommand (const var& command)
         engine.start (source == "plugins" ? AudioEngine::Source::plugins
                       : source == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
     else if (name == "loadPlugin")
-        loadPlugin (trackIndex, command["id"].toString());
+        loadPlugin (command["place"].toString(), trackIndex, command["id"].toString());
+    else if (name == "removePlugin" && (bool) command["master"])
+    {
+        engine.removeMasterPlugin (slot);
+        sendRack();
+    }
+    else if (name == "openPlugin" && (bool) command["master"])
+        engine.masterRack().openWindow (slot, getTopLevelComponent()->getPosition().translated (60 + 60 * slot, 80 + 60 * slot));
+    else if (name == "learnSpace")
+        links.learn (trackIndex);
+    else if (name == "selectTrack")
+        engine.keyboardTrack = jlimit (0, AudioEngine::numTracks - 1, trackIndex);
     else if (name == "removePlugin")
     {
         engine.removePlugin (track, slot);
@@ -191,6 +204,8 @@ void MainView::setTrack (Track& track, const String& key, const var& value)
     else if (key == "space")      track.space = number (0.0f, 1.0f);
     else if (key == "movement")   track.movement = number (0.0f, 1.0f);
     else if (key == "brightness") track.brightness = number (0.0f, 1.0f);
+    else if (key == "density")    track.density = number (0.0f, 1.0f);
+    else if (key == "length")     track.length = number (0.0f, 1.0f);
     else if (key == "mute")       track.mute = (bool) value;
     else if (key == "solo")       track.solo = (bool) value;
     else if (key == "notes")      track.notes = Track::notesFrom (value.toString());
@@ -240,7 +255,22 @@ void MainView::playSound (int trackIndex, const String& id)
     });
 }
 
-void MainView::loadPlugin (int trackIndex, const String& id)
+/** The place is "track", "reverb" or "master". On a track, a reverb goes to the reverb slot by itself. */
+static std::optional<PluginRack::Slot> findSlot (const PluginRack& rack, const String& place, const PluginDescription& type)
+{
+    if (place == "reverb")
+        return PluginRack::reverb;
+    if (type.isInstrument)
+        return PluginRack::instrument;
+    if (place != "master" && type.category.contains ("Reverb") && ! rack.has (PluginRack::reverb))
+        return PluginRack::reverb;
+    for (auto slot : { PluginRack::effect1, PluginRack::effect2, PluginRack::effect3 })
+        if (! rack.has (slot) && (place == "master" || slot != PluginRack::reverb))
+            return slot;
+    return {};
+}
+
+void MainView::loadPlugin (const String& place, int trackIndex, const String& id)
 {
     for (const auto& type : library.plugins())
     {
@@ -249,16 +279,17 @@ void MainView::loadPlugin (int trackIndex, const String& id)
 
         // A large plugin blocks this thread for a moment. Show its name first.
         sendRack (type.name);
-        Timer::callAfterDelay (100, [safe = SafePointer (this), trackIndex, type]
+        Timer::callAfterDelay (100, [safe = SafePointer (this), place, trackIndex, type]
         {
             if (safe == nullptr)
                 return;
             auto& track = safe->engine.track (trackIndex);
-            const auto slot = type.isInstrument ? PluginRack::instrument
-                              : track.rack.has (PluginRack::effect1) ? PluginRack::effect2 : PluginRack::effect1;
-            const auto problem = track.rack.has (slot) && ! type.isInstrument
-                                     ? String ("Both effect slots are full. Remove one first")
-                                     : safe->engine.loadPlugin (track, slot, type);
+            const auto onMaster = place == "master";
+            const auto slot = findSlot (onMaster ? safe->engine.masterRack() : track.rack, place, type);
+            const auto problem = type.isInstrument && place != "track" ? String ("An instrument needs a track")
+                                 : ! slot ? String ("The effect slots are full. Remove one first")
+                                 : onMaster ? safe->engine.loadMasterPlugin (*slot, type)
+                                            : safe->engine.loadPlugin (track, *slot, type);
             safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
             if (type.isInstrument && problem.isEmpty())
             {
@@ -294,11 +325,21 @@ void MainView::sendRackNow()
         }
         item->setProperty ("slots", slots);
         item->setProperty ("missing", missing);
+        item->setProperty ("spaceLink", links.nameOf (i));
+        item->setProperty ("learningSpace", links.isLearning (i));
         list.add (var (item));
     }
 
     auto* state = new DynamicObject();
     state->setProperty ("tracks", list);
+    Array<var> masterSlots, masterMissing;
+    for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+    {
+        masterSlots.add (engine.masterRack().name ((PluginRack::Slot) slot));
+        masterMissing.add (engine.masterMissing[(size_t) slot]["name"].toString());
+    }
+    state->setProperty ("master", masterSlots);
+    state->setProperty ("masterMissing", masterMissing);
     state->setProperty ("loading", loadingNow);
     state->setProperty ("session", session.current());
     Array<var> names;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace moodfield
@@ -21,13 +23,18 @@ public:
 
     float lastPeak() const noexcept { return peak; }
     float currentGain() const noexcept { return gain; }
+    /** The loudest sample of the last block before the limiter, for the first two channels. */
+    float inputPeak (std::size_t channel) const noexcept { return input[channel]; }
+    /** The strongest reduction of the last block. 1 means that the limiter did nothing. */
+    float lowestGain() const noexcept { return lowest; }
     std::uint64_t badSamples() const noexcept { return bad; }
 
 private:
     float gain = 1.0f;
     float boost = 1.0f, boostTarget = 1.0f, boostStep = 1.0f;
     float release = 0.0f;
-    float peak = 0.0f;
+    float peak = 0.0f, lowest = 1.0f;
+    std::array<float, 2> input {};
     std::uint64_t bad = 0;
 };
 }

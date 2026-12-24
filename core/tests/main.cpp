@@ -7,8 +7,8 @@
 #include <moodfield/LoopMelody.h>
 #include <moodfield/MasterStage.h>
 #include <moodfield/NoteWeaver.h>
+#include <moodfield/Parts.h>
 #include <moodfield/SafetyStage.h>
-#include <moodfield/SpaceReverb.h>
 #include <moodfield/TestTone.h>
 #include <moodfield/ToneMotion.h>
 
@@ -367,46 +367,6 @@ static void droneSpeedChangesTheEvolution()
     CHECK (normal == again); // The same seed repeats the same movement.
 }
 
-static void reverbIsLongAndStable()
-{
-    for (double rate : { 44100.0, 48000.0, 96000.0 })
-    {
-        SpaceReverb reverb;
-        reverb.prepare (rate);
-        const auto second = static_cast<int> (rate);
-        std::vector<float> left (static_cast<std::size_t> (second)), right (left.size());
-        const auto run = [&] (float level)
-        {
-            for (std::size_t i = 0; i < left.size(); ++i)
-                left[i] = right[i] = level * std::sin (0.04f * static_cast<float> (i));
-            reverb.process (left.data(), right.data(), second);
-            double sum = 0.0;
-            for (auto x : left)
-                sum += static_cast<double> (x) * x;
-            return std::sqrt (sum / second);
-        };
-        double loudest = 0.0;
-        for (int i = 0; i < 20; ++i)
-            loudest = std::max (loudest, run (0.25f));
-        CHECK (loudest > 0.05 && loudest < 0.6);
-        const auto tail = run (0.0f);
-        for (int i = 0; i < 2; ++i)
-            run (0.0f);
-        const auto later = run (0.0f);
-        CHECK (later < tail && later > tail * 0.01); // Still audible after 4 seconds.
-        for (int i = 0; i < 26; ++i)
-            run (0.0f);
-        CHECK (run (0.0f) < 1.0e-4);
-
-        left[5] = std::numeric_limits<float>::quiet_NaN();
-        right[7] = std::numeric_limits<float>::infinity();
-        reverb.process (left.data(), right.data(), second);
-        CHECK (std::isfinite (static_cast<float> (run (0.1f))));
-        reverb.reset();
-        CHECK (run (0.0f) == 0.0);
-    }
-}
-
 static void keysShareNotesWithTheChord()
 {
     NoteWeaver weaver;
@@ -723,6 +683,116 @@ static void droneMovesOnlyVoicesThatDiffer()
         CHECK (pitch % 12 == 0 || pitch % 12 == 3 || pitch % 12 == 5 || pitch % 12 == 7 || pitch % 12 == 10);
 }
 
+static void densityAndLengthShapeEveryPart()
+{
+    constexpr std::array chord { 38, 57, 64, 66 + 1 };
+    const auto count = [&] (float density) { const auto part = chordPart (chord, density); return std::count_if (part.begin(), part.end(), [] (int n) { return n >= 0; }); };
+    CHECK (count (0.0f) == 1 && count (0.17f) == 2 && count (0.5f) == 4 && count (1.0f) >= 5);
+    CHECK (chordPart (chord, 0.0f)[0] == 38);
+
+    // Returns the starts and the seconds with sound in ten minutes. The chord changes by itself.
+    const auto bass = [] (float density, float seconds)
+    {
+        ChordWalk walk;
+        walk.prepare (48000.0);
+        BassPart part;
+        part.prepare (48000.0);
+        part.setDensity (density);
+        part.setSeconds (seconds);
+        int starts = 0, wrong = 0, last = -1;
+        double sounding = 0.0;
+        for (int block = 0; block < 100 * 600; ++block)
+        {
+            walk.process (480);
+            part.process (walk.notes(), 1.0f, 480);
+            const auto now = part.note();
+            starts += now >= 0 && now != last;
+            sounding += now >= 0 ? 0.01 : 0.0;
+            wrong += now >= 0 && now != walk.notes()[0] && now != walk.notes()[0] + 12;
+            last = now;
+        }
+        CHECK (wrong == 0);
+        return std::pair { starts, sounding };
+    };
+    const auto rare = bass (0.0f, 0.5f), middle = bass (0.5f, 0.5f), busy = bass (1.0f, 0.2f), held = bass (0.5f, heldForever), longer = bass (1.0f, 5.0f);
+    std::cout << "bass in ten minutes: " << rare.first << " rare, " << middle.first << " middle, " << busy.first << " busy, " << held.first << " held\n";
+    CHECK (rare.first >= 15 && rare.first < 40 && middle.first > 90 && busy.first > 800);
+    CHECK (std::abs (rare.second - 0.5 * rare.first) < 1.0);
+    CHECK (held.first < 60 && held.second > 599.0); // It sounds all the time and never starts again.
+    CHECK (longer.first > 800);                     // A long note makes room for the next one.
+
+    const auto melody = [] (float density, float seconds, bool single)
+    {
+        ChordWalk walk;
+        walk.prepare (48000.0);
+        LoopMelody line;
+        line.prepare (48000.0);
+        line.setSingle (single);
+        line.setDensity (density);
+        line.setSeconds (seconds);
+        std::array last { -1, -1, -1, -1 };
+        int starts = 0, wrong = 0;
+        double sounding = 0.0;
+        for (int block = 0; block < 100 * 600; ++block)
+        {
+            if (block % 1100 == 0)
+                walk.setMood (block / 1100 % ChordWalk::numMoods);
+            walk.process (480);
+            line.process (walk.notes(), {}, 1.0f, 480);
+            for (std::size_t v = 0; v < last.size(); ++v)
+            {
+                const auto now = line.notes()[v];
+                starts += now >= 0 && now != last[v];
+                sounding += now >= 0 ? 0.01 : 0.0;
+                for (auto other : walk.notes())
+                    wrong += now >= 0 && (std::abs (now - other) % 12 == 1 || std::abs (now - other) % 12 == 11);
+                last[v] = now;
+            }
+        }
+        CHECK (wrong == 0);
+        return std::pair { starts, sounding };
+    };
+    for (bool single : { false, true })
+    {
+        const auto few = melody (0.0f, 1.0f, single), some = melody (0.5f, 1.0f, single), many = melody (1.0f, 1.0f, single);
+        const auto hold = melody (0.5f, heldForever, single);
+        std::cout << (single ? "single notes" : "melody") << " in ten minutes: " << few.first << " rare, " << some.first << " middle, " << many.first << " busy\n";
+        CHECK (few.first > 2 && few.first * 4 < some.first && some.first * 3 < many.first * 2);
+        CHECK (some.second < 1.02 * some.first && hold.second > some.second * 2.0);
+    }
+    CHECK (noteSeconds (1.0f) == heldForever && std::abs (noteSeconds (0.0f) - 0.1f) < 0.001f && noteSeconds (0.99f) < 12.0f);
+}
+
+static void meterShowsTheLevelBeforeTheLimiter()
+{
+    SafetyStage safety;
+    safety.prepare (48000.0);
+    std::vector<float> left (480, 0.25f), right (480, 0.5f);
+    std::array channels { left.data(), right.data() };
+    safety.process (channels.data(), 2, 480);
+    CHECK (safety.inputPeak (0) == 0.25f && safety.inputPeak (1) == 0.5f && safety.lowestGain() == 1.0f);
+    std::fill (left.begin(), left.end(), 2.0f);
+    safety.process (channels.data(), 2, 480);
+    CHECK (safety.inputPeak (0) == 2.0f && std::abs (safety.lowestGain() - 0.4456f) < 0.001f);
+}
+
+static void fullBrightnessLeavesTheSoundAlone()
+{
+    ToneMotion motion;
+    motion.setBrightness (1.0f);
+    motion.setMovement (0.0f);
+    motion.prepare (48000.0);
+    std::vector<float> left (4800), right (4800);
+    for (std::size_t i = 0; i < left.size(); ++i)
+        left[i] = right[i] = 0.5f * std::sin (1.9f * static_cast<float> (i)); // 14.5 kHz.
+    const auto before = left;
+    motion.process (left.data(), right.data(), 4800);
+    float difference = 0.0f;
+    for (std::size_t i = 0; i < left.size(); ++i)
+        difference = std::max (difference, std::abs (left[i] - before[i]));
+    CHECK (difference < 1.0e-5f);
+}
+
 static void envOrderIsCorrect()
 {
     EnvConfig config ([] (const std::string& name) { return name == "REAL" ? std::string ("from-real") : std::string(); });
@@ -758,7 +828,6 @@ int main()
     droneIsSafeAndSmooth();
     droneMovesOnlyVoicesThatDiffer();
     droneSpeedChangesTheEvolution();
-    reverbIsLongAndStable();
     keysShareNotesWithTheChord();
     chordsMoveInEveryMoodAndNeverClash();
     allPartsTogetherStayOpen();
@@ -766,6 +835,9 @@ int main()
     controllerIsLearnedAndFollows();
     soundingNotesHaveNoMinorSecond();
     toneMotionMovesAndStaysSafe();
+    densityAndLengthShapeEveryPart();
+    meterShowsTheLevelBeforeTheLimiter();
+    fullBrightnessLeavesTheSoundAlone();
     envOrderIsCorrect();
     std::cout << checks - failures << " of " << checks << " checks passed\n";
     return failures == 0 ? 0 : 1;

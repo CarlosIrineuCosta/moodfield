@@ -5,7 +5,7 @@
 #include "PluginLibrary.h"
 
 /** Saves and opens everything that makes the sound: plugins with their settings, tracks, mood and speed.
-    It does not save the master volume, so a session never opens loud. */
+    It also saves the effects of the master. It does not save the master volume, so a session never opens loud. */
 class SessionStore final : private juce::Timer
 {
 public:
@@ -28,6 +28,7 @@ public:
     std::function<void (const juce::String& loading, const juce::String& problem)> onProgress;
 
 private:
+    static constexpr int master = AudioEngine::numTracks; // In the place of a track.
     struct Job { int track; PluginRack::Slot slot; juce::var saved; };
 
     juce::var describe();

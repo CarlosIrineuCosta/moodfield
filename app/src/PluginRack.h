@@ -2,19 +2,21 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-/** One instrument and two effects after it. Call every method on the message thread,
+/** One instrument and three effects after it. The third one is the reverb of a track. The master uses only
+    the three effects. Call every method on the message thread,
     except process(). The audio thread never waits for the message thread. */
 class PluginRack
 {
 public:
-    enum Slot { instrument, effect1, effect2, numSlots };
+    enum Slot { instrument, effect1, effect2, effect3, numSlots };
+    static constexpr auto reverb = effect3;
 
     PluginRack();
     ~PluginRack();
 
     /** Returns the problem, or an empty string. The caller must fade out first.
-        The state is what getState() returned, or empty. */
-    juce::String load (Slot, const juce::PluginDescription&, const juce::MemoryBlock& state = {});
+        The state is what getState() returned, or empty. beforeChange runs when the new plugin is ready. */
+    juce::String load (Slot, const juce::PluginDescription&, const juce::MemoryBlock& state = {}, const std::function<void()>& beforeChange = {});
     juce::MemoryBlock getState (Slot) const;
     juce::PluginDescription description (Slot) const;
     void remove (Slot);
@@ -22,6 +24,13 @@ public:
     /** Gives a Surge XT preset file to the loaded Surge XT. The caller must fade out first.
         If wanted, it also measures how loud the preset plays a chord. */
     bool loadSurgePreset (const juce::File&, float* loudnessDb = nullptr);
+
+    juce::AudioPluginInstance* plugin (Slot slot) const { return slots[slot].plugin.get(); }
+    juce::uint32 revision (Slot slot) const { return slots[slot].revision; } // Changes with each plugin.
+    bool isRestored (Slot slot) const { return slots[slot].restored; }       // It came with saved settings.
+
+    /** Mixes the sound before and after the reverb, for a plugin without its own mix control. */
+    void setReverbMix (float wet) noexcept { reverbMix = wet; }
 
     void openWindow (Slot, juce::Point<int> position);
     bool has (Slot slot) const { return slots[slot].plugin != nullptr; }
@@ -38,6 +47,9 @@ public:
     /** Audio thread. Returns two channels, or nullptr when nothing is loaded. */
     const float* const* process (juce::MidiBuffer&, int numSamples) noexcept;
 
+    /** Audio thread. Sends two channels through the effects only. */
+    void processEffects (float* left, float* right, int numSamples) noexcept;
+
 private:
     struct Window;
     struct Item
@@ -45,9 +57,12 @@ private:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         std::unique_ptr<Window> window;
         juce::AudioBuffer<float> buffer;
+        juce::uint32 revision = 0;
+        bool restored = false;
         std::atomic<juce::AudioPluginInstance*> live { nullptr }; // The audio thread reads only this pointer.
     };
 
+    void runEffects (float* const* audio, int numSamples) noexcept;
     bool detach (Slot);
     float measure (juce::AudioPluginInstance&);
     void attach (Slot);
@@ -58,6 +73,8 @@ private:
     int block = 512;
     std::atomic<bool> running { false };
     std::atomic<juce::uint32> passes { 0 };
+    std::atomic<float> reverbMix { 1.0f };
+    float reverbMixNow = 1.0f; // Audio thread only.
     juce::MidiBuffer noMidi;
-    static constexpr std::array allSlots { instrument, effect1, effect2 };
+    static constexpr std::array allSlots { instrument, effect1, effect2, effect3 };
 };

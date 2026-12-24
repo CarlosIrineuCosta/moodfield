@@ -20,6 +20,10 @@ public:
     struct Controller { juce::String port; int channel, number, value; };
     std::vector<Controller> takeControllers();
 
+    /** Returns the keys that went down or up since the last call. */
+    struct Note { juce::String port; int note; bool down; };
+    std::vector<Note> takeNotes();
+
     /** Returns the ports and messages if something changed since the last call, else void. */
     juce::var takeChanges (bool evenIfUnchanged = false);
 
@@ -39,6 +43,7 @@ private:
     juce::OwnedArray<Port> ports;
     std::deque<Entry> recent;
     std::vector<Controller> controllers;
+    std::vector<Note> notes;
     bool changed = true;
     juce::MidiDeviceListConnection connection;
 };

@@ -3,6 +3,7 @@
 #include <moodfield/ChordWalk.h>
 #include <moodfield/LoopMelody.h>
 #include <moodfield/NoteWeaver.h>
+#include <moodfield/Parts.h>
 #include <moodfield/ToneMotion.h>
 
 #include "PluginRack.h"
@@ -33,7 +34,11 @@ public:
 
     std::atomic<Notes> notes { Notes::keys };
     std::atomic<bool> mute { false }, solo { false };
-    std::atomic<float> levelDb { 0.0f }, pan { 0.0f }, space { 0.45f }, movement { 0.4f }, brightness { 0.75f };
+    std::atomic<float> levelDb { 0.0f }, pan { 0.0f };
+    // A new track adds nothing of its own to the instrument.
+    std::atomic<float> space { 0.3f }, movement { 0.0f }, brightness { 1.0f };
+    std::atomic<float> density { 0.5f }, length { shortLength };
+    static constexpr float shortLength = 0.664f; // 2.4 seconds.
     std::atomic<float> soundGain { 1.0f }; // Brings the sounds to the same level.
     std::array<std::atomic<bool>, 128> keys {};
 
@@ -60,13 +65,15 @@ public:
     void prepare (double rate, int blockSize, int index);
     void resetTone() noexcept { motion.reset(); }
 
-    /** Audio thread. The melody listens to the chord and to the melodies of the other tracks. */
-    void playMelody (std::span<const int> chord, std::span<const int> others, float speed, int numSamples) noexcept;
-    std::span<const int> melodyNotes() const noexcept { return melody.notes(); }
-    void resetMelody() noexcept { melody.reset(); }
+    /** Audio thread. Plays the bass and the melody. The melody listens to the chord and to the other tracks. */
+    void playParts (const moodfield::ChordWalk&, std::span<const int> others, float speed, int numSamples) noexcept;
+    static constexpr int notesForOthers = moodfield::LoopMelody::numLoops + 3;
+    /** The melody, the bass and the extra notes of a dense chord. -1 is a silent note. */
+    std::array<int, notesForOthers> partNotes() const noexcept;
+    void resetParts() noexcept;
 
-    /** Audio thread. Adds the track to the dry output and to the shared reverb. */
-    void process (const Block&, const std::array<float*, 2>& dry, const std::array<float*, 2>& send) noexcept;
+    /** Audio thread. Adds the track to the mix. */
+    void process (const Block&, const std::array<float*, 2>& output) noexcept;
 
 private:
     void collectNotes (const Block&) noexcept;
@@ -76,9 +83,11 @@ private:
     // Audio thread only.
     moodfield::NoteWeaver weaver;
     moodfield::LoopMelody melody;
+    moodfield::BassPart bass;
+    std::array<int, 6> chordNotes { -1, -1, -1, -1, -1, -1 };
     moodfield::ToneMotion motion;
     juce::MidiBuffer midi;
     std::array<std::vector<float>, 2> mix;
-    std::array<float, 2> dryGain {}, sendGain {};
+    std::array<float, 2> sideGain {};
     float gate = 0.0f;
 };

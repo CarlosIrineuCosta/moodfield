@@ -25,31 +25,61 @@ bool Track::hasKeys() const noexcept
     return std::any_of (keys.begin(), keys.end(), [] (const auto& key) { return key.load(); });
 }
 
-void Track::playMelody (std::span<const int> chord, std::span<const int> others, float speed, int numSamples) noexcept
+void Track::playParts (const moodfield::ChordWalk& chords, std::span<const int> others, float speed, int numSamples) noexcept
 {
     const auto mode = notes.load();
+    const auto seconds = moodfield::noteSeconds (length.load());
     if (mode == Notes::melody || mode == Notes::single)
     {
         melody.setSingle (mode == Notes::single);
-        melody.process (chord, others, speed, numSamples);
+        melody.setDensity (density.load());
+        melody.setSeconds (seconds);
+        melody.process (chords.notes(), others, speed, numSamples);
     }
     else
     {
         melody.reset();
     }
+
+    if (mode == Notes::bass)
+    {
+        bass.setDensity (density.load());
+        bass.setSeconds (seconds);
+        bass.process (chords.notes(), speed, numSamples);
+    }
+    else
+    {
+        bass.reset();
+    }
+    chordNotes = moodfield::chordPart (chords.notes(), mode == Notes::chord ? density.load() : 0.0f);
+}
+
+std::array<int, Track::notesForOthers> Track::partNotes() const noexcept
+{
+    std::array<int, notesForOthers> all;
+    auto end = std::copy (melody.notes().begin(), melody.notes().end(), all.begin());
+    *end++ = bass.note();
+    std::copy (chordNotes.begin() + 4, chordNotes.end(), end);
+    return all;
+}
+
+void Track::resetParts() noexcept
+{
+    melody.reset();
+    bass.reset();
 }
 
 void Track::prepare (double rate, int blockSize, int index)
 {
     melody.prepare (rate, index);
+    bass.prepare (rate);
     midi.ensureSize (8192);
     for (auto& channel : mix)
         channel.assign ((size_t) blockSize, 0.0f);
     motion.setBrightness (brightness.load());
     motion.setMovement (movement.load());
     motion.prepare (rate);
-    dryGain = {};
-    sendGain = {};
+    sideGain = {};
     gate = 0.0f;
     rack.prepare (rate, blockSize);
 }
@@ -66,17 +96,21 @@ void Track::collectNotes (const Block& block) noexcept
     if (block.playing && ! block.clearing && open && rack.hasPlayer())
     {
         const auto mode = block.automatic ? notes.load() : Notes::keys;
-        std::array pitches { -1, -1, -1, -1 };
+        std::array pitches { -1, -1, -1, -1, -1, -1 };
         auto overlap = block.rate / jmax (0.25f, block.speed);
         if (mode == Notes::chord)
-            pitches = block.chords.notes();
+            pitches = chordNotes;
         else if (mode == Notes::bass)
-            pitches[0] = block.chords.notes()[0];
+        {
+            pitches[0] = bass.note();
+            if (length < 0.995f)
+                overlap = 0.0; // A short note must not ring on.
+        }
         else if (mode == Notes::one)
             pitches[0] = 38; // D2
         else if (mode == Notes::melody || mode == Notes::single)
         {
-            pitches = melody.notes();
+            std::copy (melody.notes().begin(), melody.notes().end(), pitches.begin());
             overlap = 0.0;
         }
         add (weaver.update (pitches, (int) overlap, block.numSamples,
@@ -105,7 +139,7 @@ void Track::collectNotes (const Block& block) noexcept
     sounding[1] = held[1];
 }
 
-void Track::process (const Block& block, const std::array<float*, 2>& dry, const std::array<float*, 2>& send) noexcept
+void Track::process (const Block& block, const std::array<float*, 2>& output) noexcept
 {
     const auto n = block.numSamples;
     collectNotes (block);
@@ -126,21 +160,18 @@ void Track::process (const Block& block, const std::array<float*, 2>& dry, const
 
         const auto audible = ! mute && (solo || ! block.anySolo);
         const auto level = audible ? gate * Decibels::decibelsToGain (levelDb.load(), -60.0f) : 0.0f;
-        const auto place = pan.load(), wet = space.load();
+        const auto place = pan.load();
         const std::array<float, 2> sides { level * jmin (1.0f, 1.0f - place), level * jmin (1.0f, 1.0f + place) };
         auto top = 0.0f;
         for (size_t c = 0; c < 2; ++c)
         {
-            const auto dryStep = (sides[c] * (1.0f - 0.6f * wet) - dryGain[c]) / (float) n;
-            const auto sendStep = (sides[c] * wet - sendGain[c]) / (float) n;
+            const auto gainStep = (sides[c] - sideGain[c]) / (float) n;
             for (int i = 0; i < n; ++i)
             {
-                const auto x = mix[c][(size_t) i];
-                dryGain[c] += dryStep;
-                sendGain[c] += sendStep;
-                dry[c][i] += x * dryGain[c];
-                send[c][i] += x * sendGain[c];
-                top = jmax (top, std::abs (x) * (dryGain[c] + sendGain[c]));
+                sideGain[c] += gainStep;
+                const auto x = mix[c][(size_t) i] * sideGain[c];
+                output[c][i] += x;
+                top = jmax (top, std::abs (x));
             }
         }
         peak = jmax (peak.load(), top);

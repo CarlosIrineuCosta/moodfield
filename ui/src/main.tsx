@@ -2,7 +2,7 @@ import '@fontsource/montserrat/latin-500.css';
 import '@fontsource/roboto/latin-400.css';
 import './style.css';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { type AudioState, type Bank, type ControlState, type Meters, type MidiState, listen, type Notes, send, type PluginState, type RackState } from './bridge';
@@ -43,7 +43,7 @@ addRow(48, 'KeyQ Digit2 KeyW Digit3 KeyE KeyR Digit5 KeyT Digit6 KeyY Digit7 Key
 function Fader(props: { id?: string; label: string; min: number; max: number; step: number; value: number; text: (value: number) => string; onChange: (value: number) => void }) {
   const [dragged, setDragged] = useState<number>();
   const value = dragged ?? props.value;
-  const done = () => setTimeout(() => setDragged(undefined), 250); // The app answers ten times each second.
+  const done = () => setTimeout(() => setDragged(undefined), 250); // The app answers twenty times each second.
   return (
     <label className="slider">
       <span>{props.label}</span>
@@ -57,6 +57,10 @@ function Fader(props: { id?: string; label: string; min: number; max: number; st
 
 const percent = (value: number) => `${Math.round(value * 100)} %`;
 const panText = (value: number) => Math.abs(value) < 0.01 ? 'Centre' : `${Math.round(Math.abs(value) * 100)} ${value < 0 ? 'L' : 'R'}`;
+const lengthText = (value: number) => {
+  const seconds = 0.1 * 120 ** value;
+  return value > 0.995 ? 'Hold' : `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
+};
 const noteChoices: { value: Notes; text: string }[] = [
   { value: 'chord', text: 'Chord' }, { value: 'bass', text: 'Bass' }, { value: 'melody', text: 'Melody' },
   { value: 'single', text: 'Single notes' }, { value: 'one', text: 'One held note' }, { value: 'keys', text: 'Only my keys' },
@@ -205,7 +209,7 @@ function Piano({ meters, track, instrument }: { meters?: Meters; track: number; 
   );
 }
 
-function SoundBrowser({ banks, track, current, ready }: { banks: Bank[]; track: number; current: string; ready: boolean }) {
+const SoundBrowser = memo(function SoundBrowser({ banks, track, current, ready }: { banks: Bank[]; track: number; current: string; ready: boolean }) {
   const [bank, setBank] = useState(0);
   const [search, setSearch] = useState('');
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -240,10 +244,81 @@ function SoundBrowser({ banks, track, current, ready }: { banks: Bank[]; track: 
       {matches.length > shown.length && <p>{matches.length - shown.length} more. Search to find them.</p>}
     </>
   );
+});
+
+/** The plugins of a track or of the master, with their buttons. */
+function Rack(props: { kinds: string[]; first: number; slots?: string[]; missing?: string[]; track: number; master?: boolean }) {
+  const { slots, missing, track, master } = props;
+  return (
+    <ul className="list rack">
+      {props.kinds.map((kind, i) => {
+        const slot = props.first + i;
+        return (
+          <li key={kind}>
+            <span>{kind}</span>
+            <strong id={master ? `master-${slot}` : `slot-${slot}`}>{slots?.[slot] || (missing?.[slot] ? `${missing[slot]} is missing` : 'Empty')}</strong>
+            <button className="plain" disabled={!slots?.[slot]} onClick={() => send({ name: 'openPlugin', track, slot, master })}>Open window</button>
+            <button className="plain" disabled={!slots?.[slot] && !missing?.[slot]} onClick={() => send({ name: 'removePlugin', track, slot, master })}>Remove</button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
+
+const ledLevels = Array.from({ length: 24 }, (_, i) => -46 + 2 * i); // -46 to 0 dBFS.
+const holdMs = 1500;
+
+/** Shows the mix before the limiter, so it also shows when the mix is too loud. */
+function LedMeter({ meters }: { meters?: Meters }) {
+  const held = useRef([{ db: -100, at: 0 }, { db: -100, at: 0 }]);
+  const limited = useRef({ db: 0, at: 0 });
+  const now = Date.now();
+  const values = meters?.mixDb ?? [-100, -100];
+  values.forEach((db, side) => { if (db >= held.current[side].db || now - held.current[side].at > holdMs) held.current[side] = { db, at: now }; });
+  const limit = meters?.limitDb ?? 0;
+  if (limit < -0.1 && (limit <= limited.current.db || now - limited.current.at > holdMs)) limited.current = { db: limit, at: now };
+  const over = now - limited.current.at < holdMs;
+  const top = Math.max(...held.current.map((h) => h.db));
+  return (
+    <div className="led-meter">
+      <div aria-hidden="true">
+        {values.map((db, side) => (
+          <div key={side} className="leds">
+            {ledLevels.map((level) => (
+              <i key={level} className={`${level >= -2 ? 'red' : level >= -12 ? 'amber' : 'green'}${db >= level || Math.floor(held.current[side].db / 2) * 2 === level ? ' lit' : ''}`} />
+            ))}
+          </div>
+        ))}
+      </div>
+      <output id="mix-peak">{top <= -90 ? 'Silent' : `${top.toFixed(1)} dB`}</output>
+      <output id="overload" className={over ? 'over' : ''}>{over ? `Too loud, limiter ${limited.current.db.toFixed(1)} dB` : 'No overload'}</output>
+    </div>
+  );
+}
+
+function MasterPanel({ rack, meters, onAdd }: { rack?: RackState; meters?: Meters; onAdd: () => void }) {
+  return (
+    <section className="master plugins" aria-label="Master">
+      <h2>Master</h2>
+      <LedMeter meters={meters} />
+      <Rack kinds={['Insert 1', 'Insert 2', 'Insert 3']} first={1} slots={rack?.master} missing={rack?.masterMissing} track={0} master />
+      <button id="add-master" className="plain" disabled={rack?.master.slice(1).every(Boolean)} onClick={onAdd}>Add a master effect</button>
+    </section>
+  );
+}
+
+const faders: { key: 'density' | 'length' | 'movement' | 'brightness' | 'space'; label: string; text: (value: number) => string; modes?: Notes[] }[] = [
+  { key: 'density', label: 'Density', text: percent, modes: ['chord', 'bass', 'melody', 'single'] },
+  { key: 'length', label: 'Note length', text: lengthText, modes: ['bass', 'melody', 'single'] },
+  { key: 'movement', label: 'Movement', text: percent },
+  { key: 'brightness', label: 'Brightness', text: percent },
+  { key: 'space', label: 'Space', text: percent },
+];
 
 function TrackPanel({ rack, banks, meters, track, ready }: { rack?: RackState; banks: Bank[]; meters?: Meters; track: number; ready: boolean }) {
   const mine = rack?.tracks[track];
+  const notes = meters?.tracks[track].notes ?? 'keys';
   return (
     <section className="sounds" aria-label={`Track ${track + 1}`}>
       <h2>Track {track + 1}: sound</h2>
@@ -251,21 +326,22 @@ function TrackPanel({ rack, banks, meters, track, ready }: { rack?: RackState; b
         ? <SoundBrowser banks={banks} track={track} current={mine?.soundId ?? ''} ready={ready && !rack?.loading} />
         : <p>Install Surge XT, then scan for plugins.</p>}
       <Piano meters={meters} track={track} instrument={mine?.sound || mine?.slots[0]} />
-      {(['movement', 'brightness', 'space'] as const).map((key) => (
-        <Fader key={`${track}-${key}`} id={key} label={key[0].toUpperCase() + key.slice(1)} min={0} max={1} step={0.01} value={meters?.tracks[track][key] ?? 0}
-          text={percent} onChange={(value) => send({ name: 'track', track, key, value })} />
+      {faders.filter((f) => !f.modes || f.modes.includes(notes)).map(({ key, label, text }) => (
+        <Fader key={`${track}-${key}`} id={key} label={label} min={0} max={1} step={0.01} value={meters?.tracks[track][key] ?? 0}
+          text={text} onChange={(value) => send({ name: 'track', track, key, value })} />
       ))}
+      <div className="tools">
+        <p id="space-link" role="status">
+          {!mine?.slots[3] ? 'Space needs a reverb. Load one below.'
+            : mine.learningSpace ? `Open the window of ${mine.slots[3]} and move the control that Space must follow.`
+            : mine.spaceLink ? `Space moves "${mine.spaceLink}" in ${mine.slots[3]}.`
+            : `${mine.slots[3]} has no known mix control. Space mixes the sound before and after it.`}
+        </p>
+        <button id="learn-space" className="plain" disabled={!mine?.slots[3]} aria-pressed={mine?.learningSpace ?? false}
+          onClick={() => send({ name: 'learnSpace', track })}>{mine?.learningSpace ? 'Stop' : 'Learn Space'}</button>
+      </div>
       <div className="plugins">
-        <ul className="list rack">
-          {['Instrument', 'Effect 1', 'Effect 2'].map((kind, slot) => (
-            <li key={kind}>
-              <span>{kind}</span>
-              <strong id={`slot-${slot}`}>{mine?.slots[slot] || (mine?.missing[slot] ? `${mine.missing[slot]} is missing` : 'Empty')}</strong>
-              <button className="plain" disabled={!mine?.slots[slot]} onClick={() => send({ name: 'openPlugin', track, slot })}>Open window</button>
-              <button className="plain" disabled={!mine?.slots[slot] && !mine?.missing[slot]} onClick={() => send({ name: 'removePlugin', track, slot })}>Remove</button>
-            </li>
-          ))}
-        </ul>
+        <Rack kinds={['Instrument', 'Effect 1', 'Effect 2', 'Reverb']} first={0} slots={mine?.slots} missing={mine?.missing} track={track} />
       </div>
     </section>
   );
@@ -287,7 +363,9 @@ const alsoCalled: [RegExp, string][] = [
 ];
 const otherNames = (name: string) => alsoCalled.filter(([pattern]) => pattern.test(name)).map(([, words]) => words).join(' ');
 
-function PluginPanel({ library, track }: { library?: PluginState; track: number }) {
+type Place = 'track' | 'reverb' | 'master';
+
+const PluginPanel = memo(function PluginPanel({ library, track, place, onPlace }: { library?: PluginState; track: number; place: Place; onPlace: (place: Place) => void }) {
   const [search, setSearch] = useState('');
   const [maker, setMaker] = useState('');
   const [kind, setKind] = useState('');
@@ -333,12 +411,17 @@ function PluginPanel({ library, track }: { library?: PluginState; track: number 
             <option value="*effect">All effects</option>
             {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
           </select>
+          <select id="plugin-place" aria-label="Load on" value={place} onChange={(e) => onPlace(e.target.value as Place)}>
+            <option value="track">Load on track {track + 1}</option>
+            <option value="reverb">Load as the reverb of track {track + 1}</option>
+            <option value="master">Load on the master</option>
+          </select>
         </div>
       )}
       <ul className="list">
         {shown.map((p) => (
           <li key={p.id}><span>{p.name}</span><span>{p.maker}</span><span>{kindOf(p)}</span>
-            <button className="plain load" aria-label={`Load ${p.name}`} onClick={() => send({ name: 'loadPlugin', track, id: p.id })}>Load on {track + 1}</button></li>
+            <button className="plain load" aria-label={`Load ${p.name}`} onClick={() => send({ name: 'loadPlugin', place, track, id: p.id })}>{place === 'master' ? 'Load on master' : `Load on ${track + 1}`}</button></li>
         ))}
       </ul>
       {matches.length > shown.length && <p>{matches.length - shown.length} more. Search to find them.</p>}
@@ -355,7 +438,7 @@ function PluginPanel({ library, track }: { library?: PluginState; track: number 
       )}
     </section>
   );
-}
+});
 
 function ControllerPanel({ state }: { state?: ControlState }) {
   if (!state) return null;
@@ -363,6 +446,7 @@ function ControllerPanel({ state }: { state?: ControlState }) {
   const waiting = controls[learning];
   const groups = [...new Set(controls.map((c) => c.group))];
   const learned = controls.filter((c) => c.control).length;
+  const next = controls.reduce((after, c, i) => c.control ? i + 1 : after, 0); // After the last linked control.
   return (
     <section className="controller" aria-label="Controller">
       <h2>Controller</h2>
@@ -373,6 +457,7 @@ function ControllerPanel({ state }: { state?: ControlState }) {
               <button id="skip-learn" className="plain" onClick={() => send({ name: 'skipLearn' })}>Skip this one</button>
             </>
           : <button id="learn-all" className="plain" onClick={() => send({ name: 'learn', control: 0, all: true })}>Set up all controls</button>}
+        {!waiting && learned > 0 && next < controls.length && <button id="learn-rest" className="plain" onClick={() => send({ name: 'learn', control: next, all: true })}>Set up the new controls</button>}
         <p id="learn-status" role="status">
           {waiting ? `${waiting.knob ? 'Turn the knob' : 'Press the button'} for ${waiting.group}: ${waiting.label}` : `${learned} of ${controls.length} controls are linked`}
         </p>
@@ -460,6 +545,8 @@ function App() {
   const [banks, setBanks] = useState<Bank[]>([]);
   const [controls, setControls] = useState<ControlState>();
   const [selected, setSelected] = useState(0);
+  const [place, setPlace] = useState<Place>('track');
+  useEffect(() => { send({ name: 'selectTrack', track: selected }); }, [selected]);
 
   useEffect(() => {
     const removers = [listen<AudioState>('state', setState), listen<Meters>('meters', setMeters), listen<MidiState>('midi', setMidi), listen<RackState>('rack', setRack),
@@ -546,11 +633,13 @@ function App() {
       {rack?.loading && <p id="loading" role="status">Loading {rack.loading}</p>}
       {rack?.error && <p className="error" role="alert">{rack.error}</p>}
 
-      {meters && <TrackStrips meters={meters} rack={rack} selected={selected} onSelect={setSelected} />}
+      {meters && <TrackStrips meters={meters} rack={rack} selected={selected} onSelect={(track) => { setSelected(track); setPlace('track'); }} />}
+
+      <MasterPanel rack={rack} meters={meters} onAdd={() => { setPlace('master'); document.querySelector('#plugin-search')?.scrollIntoView({ block: 'center' }); }} />
 
       <TrackPanel rack={rack} banks={banks} meters={meters} track={selected} ready={ready} />
 
-      <PluginPanel library={library} track={selected} />
+      <PluginPanel library={library} track={selected} place={place} onPlace={setPlace} />
 
       <ControllerPanel state={controls} />
 

@@ -10,17 +10,41 @@ SessionStore::SessionStore (AudioEngine& e, PluginLibrary& l, const AppFolders& 
     startTimer (60000);
 }
 
-static var describeSlot (Track& track, PluginRack::Slot slot)
+using Missing = std::array<var, PluginRack::numSlots>;
+
+static var describeSlot (const PluginRack& rack, const Missing& missing, PluginRack::Slot slot)
 {
-    if (! track.rack.has (slot))
-        return track.missing[(size_t) slot]; // Keep a plugin that is not installed at the moment.
+    if (! rack.has (slot))
+        return missing[(size_t) slot]; // Keep a plugin that is not installed at the moment.
 
     auto* item = new DynamicObject();
-    const auto type = track.rack.description (slot);
+    const auto type = rack.description (slot);
     item->setProperty ("name", type.name);
     item->setProperty ("plugin", type.createXml()->toString (XmlElement::TextFormat().singleLine().withoutHeader()));
-    item->setProperty ("state", track.rack.getState (slot).toBase64Encoding());
+    item->setProperty ("state", rack.getState (slot).toBase64Encoding());
     return var (item);
+}
+
+static var describeSlots (const PluginRack& rack, const Missing& missing)
+{
+    Array<var> slots;
+    for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+        slots.add (describeSlot (rack, missing, (PluginRack::Slot) slot));
+    return slots;
+}
+
+/** An older session has fewer slots, and no master. */
+static var slotOf (const var& slots, int slot)
+{
+    return slots.isArray() && slot < slots.size() ? slots[slot] : var();
+}
+
+/** An older session has no reverb slot. A reverb at the end of its effects belongs there now. */
+static int slotFor (const var& slots, int slot)
+{
+    const auto isLast = slot > 0 && slot == slots.size() - 1;
+    const auto xml = slots.size() == 3 && isLast ? parseXML (slots[slot]["plugin"].toString()) : nullptr;
+    return xml != nullptr && xml->getStringAttribute ("category").contains ("Reverb") ? (int) PluginRack::reverb : slot;
 }
 
 var SessionStore::describe()
@@ -41,10 +65,9 @@ var SessionStore::describe()
         item->setProperty ("space", track.space.load());
         item->setProperty ("movement", track.movement.load());
         item->setProperty ("brightness", track.brightness.load());
-        Array<var> slots;
-        for (int slot = 0; slot < PluginRack::numSlots; ++slot)
-            slots.add (describeSlot (track, (PluginRack::Slot) slot));
-        item->setProperty ("slots", slots);
+        item->setProperty ("density", track.density.load());
+        item->setProperty ("length", track.length.load());
+        item->setProperty ("slots", describeSlots (track.rack, track.missing));
         list.add (var (item));
     }
 
@@ -54,6 +77,7 @@ var SessionStore::describe()
     root->setProperty ("mood", engine.getMood());
     root->setProperty ("speed", engine.getSpeed());
     root->setProperty ("tracks", list);
+    root->setProperty ("master", describeSlots (engine.masterRack(), engine.masterMissing));
     return var (root);
 }
 
@@ -75,7 +99,7 @@ void SessionStore::apply (const var& session)
     for (int i = 0; i < AudioEngine::numTracks; ++i)
     {
         auto& track = engine.track (i);
-        const auto saved = session["tracks"][i];
+        const auto saved = slotOf (session["tracks"], i);
         track.releaseKeys();
         track.sound = saved["sound"].toString();
         track.soundId = saved.hasProperty ("soundId") ? saved["soundId"].toString() : track.sound;
@@ -87,16 +111,27 @@ void SessionStore::apply (const var& session)
         track.space = number (saved["space"], 0.0f, 1.0f, 0.45f);
         track.movement = number (saved["movement"], 0.0f, 1.0f, 0.4f);
         track.brightness = number (saved["brightness"], 0.0f, 1.0f, 0.75f);
+        track.density = number (saved["density"], 0.0f, 1.0f, 0.5f);
+        track.length = number (saved["length"], 0.0f, 1.0f, track.notes == Track::Notes::bass ? 1.0f : Track::shortLength);
         for (int slot = 0; slot < PluginRack::numSlots; ++slot)
-        {
             engine.removePlugin (track, (PluginRack::Slot) slot);
-            if (const auto item = saved["slots"][slot]; item.isObject())
+        for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+            if (const auto item = slotOf (saved["slots"], slot); item.isObject())
             {
-                track.missing[(size_t) slot] = item;
-                queue.push_back ({ i, (PluginRack::Slot) slot, item });
+                const auto place = (PluginRack::Slot) slotFor (saved["slots"], slot);
+                track.missing[(size_t) place] = item;
+                queue.push_back ({ i, place, item });
             }
-        }
         track.soundGain = number (saved["soundGain"], 0.0f, 4.0f, 1.0f);
+    }
+    for (int slot = PluginRack::effect1; slot < PluginRack::numSlots; ++slot)
+    {
+        engine.removeMasterPlugin ((PluginRack::Slot) slot);
+        if (const auto item = slotOf (session["master"], slot); item.isObject())
+        {
+            engine.masterMissing[(size_t) slot] = item;
+            queue.push_back ({ master, (PluginRack::Slot) slot, item });
+        }
     }
     loadNext();
 }
@@ -134,12 +169,15 @@ void SessionStore::loadNext()
                     type = known;
             MemoryBlock state;
             state.fromBase64Encoding (job.saved["state"].toString());
-            problem = safe->engine.loadPlugin (track, job.slot, type, state);
+            problem = job.track == master ? safe->engine.loadMasterPlugin (job.slot, type, state) : safe->engine.loadPlugin (track, job.slot, type, state);
         }
         if (problem.isEmpty())
-            track.soundGain = wantedGain;
+        {
+            if (job.track != master)
+                track.soundGain = wantedGain;
+        }
         else
-            safe->problems.add (job.saved["name"].toString() + " on track " + String (job.track + 1) + " did not load: " + problem + ".");
+            safe->problems.add (job.saved["name"].toString() + (job.track == master ? String (" on the master") : " on track " + String (job.track + 1)) + " did not load: " + problem + ".");
         safe->queue.pop_front();
         safe->loadNext();
     });

@@ -9,13 +9,14 @@
 #include "PluginLibrary.h"
 #include "SessionStore.h"
 #include "SoundBanks.h"
+#include "SpaceLinks.h"
 
 /** The WebView and its messages. The audio engine lives outside it. */
 class MainView final : public juce::Component, private juce::Timer
 {
 public:
-    MainView (AudioEngine&, MidiMonitor&, PluginLibrary&, SessionStore&, ControlSurface&, const AppFolders&);
-    ~MainView() override { session.onProgress = nullptr; }
+    MainView (AudioEngine&, MidiMonitor&, PluginLibrary&, SessionStore&, ControlSurface&, SpaceLinks&, const AppFolders&);
+    ~MainView() override { session.onProgress = nullptr; links.onChange = nullptr; }
     void resized() override { browser.setBounds (getLocalBounds()); }
 
 private:
@@ -26,7 +27,7 @@ private:
     void sendRack (const juce::String& loading = {});
     void sendRackNow();
     void setTrack (Track&, const juce::String& key, const juce::var& value);
-    void loadPlugin (int trackIndex, const juce::String& id);
+    void loadPlugin (const juce::String& place, int trackIndex, const juce::String& id);
     void playSound (int trackIndex, const juce::String& id);
     void readBanks();
     juce::File surgeData() const;
@@ -37,6 +38,7 @@ private:
     PluginLibrary& library;
     SessionStore& session;
     ControlSurface& controls;
+    SpaceLinks& links;
     SoundBanks banks;
     const AppFolders& folders;
     juce::String error, rackError, loadingNow;

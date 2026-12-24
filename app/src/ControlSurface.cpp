@@ -52,6 +52,9 @@ std::vector<ControlSurface::Function> ControlSurface::functionsFor (AudioEngine&
                       [&engine] (float x) { engine.setMood (roundToInt (x * (float) lastMood)); } });
     eachTrack ([&] (Track& t, const String& n) { knob ("movement" + n, "Movement", "Track " + n, t.movement, 0.0f, 1.0f); });
     eachTrack ([&] (Track& t, const String& n) { knob ("space" + n, "Space", "Track " + n, t.space, 0.0f, 1.0f); });
+    // These came later. They stay at the end, so the set-up can continue where it stopped.
+    eachTrack ([&] (Track& t, const String& n) { knob ("density" + n, "Density", "Track " + n, t.density, 0.0f, 1.0f); });
+    eachTrack ([&] (Track& t, const String& n) { knob ("length" + n, "Note length", "Track " + n, t.length, 0.0f, 1.0f); });
 
     return list;
 }
@@ -68,6 +71,7 @@ static std::vector<ControlMap::Target> targetsOf (const Functions& functions)
 ControlSurface::ControlSurface (AudioEngine& e, MidiMonitor& m, const AppFolders& folders, bool isTest)
     : engine (e), midi (m), file (folders.controlsFile()), testMode (isTest), functions (functionsFor (e)), map (targetsOf (functions))
 {
+    keyTracks.fill (-1);
     load();
     connection = MidiDeviceListConnection::make ([this]
     {
@@ -80,6 +84,18 @@ ControlSurface::ControlSurface (AudioEngine& e, MidiMonitor& m, const AppFolders
 void ControlSurface::timerCallback()
 {
     const auto now = Time::getMillisecondCounterHiRes();
+    for (const auto& key : midi.takeNotes())
+    {
+        if (testMode && key.port != testPort)
+            continue;
+        // A key goes up on the track where it went down.
+        auto& playedOn = keyTracks[(size_t) key.note];
+        if (playedOn >= 0)
+            engine.setKey (playedOn, key.note, false);
+        playedOn = key.down ? engine.keyboardTrack.load() : -1;
+        if (key.down)
+            engine.setKey (playedOn, key.note, true);
+    }
     for (const auto& message : midi.takeControllers())
     {
         if (testMode && message.port != testPort)
