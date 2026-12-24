@@ -27,6 +27,8 @@ ctest --test-dir build --output-on-failure
 
 Copy `.env.example` to `.env`. Git ignores `.env`. The app keeps its settings, logs and browser data in `userdata/`, which Git also ignores.
 
+If the app ends by itself, `userdata/logs/` tells why. A crash leaves a small dump file, and a plugin that ends the app leaves a list of modules. The log also has the memory use of each minute.
+
 Start the app with `--test-mode` to run the full audio path without sound.
 
 ## Documents

@@ -1,4 +1,5 @@
 #include "MainView.h"
+#include "CrashRecord.h"
 
 #include <UiData.h>
 
@@ -169,6 +170,8 @@ void MainView::handleCommand (const var& command)
         controls.forget ((int) command["control"]);
     else if (name == "testMidi" && (bool) engine.describe()["testMode"])
         midi.inject (ControlSurface::testPort, MidiMessage::controllerEvent (2, jlimit (0, 127, (int) command["number"]), jlimit (0, 127, (int) command["value"])));
+    else if (name == "testEnd" && (bool) engine.describe()["testMode"])
+        CrashRecord::fail (command["how"].toString());
     else if (name == "speed")
         engine.setSpeed ((float) (double) command["value"]);
     else if (name == "panic")

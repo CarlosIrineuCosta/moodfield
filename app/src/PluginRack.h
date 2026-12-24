@@ -26,6 +26,8 @@ public:
     bool loadSurgePreset (const juce::File&, float* loudnessDb = nullptr);
 
     juce::AudioPluginInstance* plugin (Slot slot) const { return slots[slot].plugin.get(); }
+    /** The loudest sample after this plugin since the last call. */
+    float takePeak (Slot slot) noexcept { return slots[slot].peak.exchange (0.0f); }
     juce::uint32 revision (Slot slot) const { return slots[slot].revision; } // Changes with each plugin.
     bool isRestored (Slot slot) const { return slots[slot].restored; }       // It came with saved settings.
 
@@ -59,9 +61,11 @@ private:
         juce::AudioBuffer<float> buffer;
         juce::uint32 revision = 0;
         bool restored = false;
+        std::atomic<float> peak { 0.0f };
         std::atomic<juce::AudioPluginInstance*> live { nullptr }; // The audio thread reads only this pointer.
     };
 
+    void keepPeak (Slot, const juce::AudioBuffer<float>&, int numSamples) noexcept;
     void runEffects (float* const* audio, int numSamples) noexcept;
     bool detach (Slot);
     float measure (juce::AudioPluginInstance&);

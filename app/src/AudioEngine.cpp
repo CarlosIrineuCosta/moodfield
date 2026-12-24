@@ -301,6 +301,10 @@ var AudioEngine::meters()
         item->setProperty ("density", t.density.load());
         item->setProperty ("length", t.length.load());
         item->setProperty ("peakDb", Decibels::gainToDecibels (t.peak.exchange (0.0f), -100.0f));
+        Array<var> stages; // After each plugin, before the fader. An overload can hide here.
+        for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+            stages.add (Decibels::gainToDecibels (t.rack.takePeak ((PluginRack::Slot) slot), -100.0f));
+        item->setProperty ("stagesDb", stages);
         Array<var> held;
         for (int note = 0; note < 128; ++note)
             if ((t.sounding[(size_t) note / 64].load() >> (note % 64) & 1) != 0)

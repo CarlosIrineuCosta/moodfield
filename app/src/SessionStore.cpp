@@ -1,4 +1,5 @@
 #include "SessionStore.h"
+#include "CrashRecord.h"
 
 using namespace juce;
 
@@ -265,6 +266,7 @@ void SessionStore::saveLast()
 
 void SessionStore::timerCallback()
 {
+    CrashRecord::logMemory();
     if (! isLoading())
         folders.autosaveFile().replaceWithText (JSON::toString (describe(), true));
 }

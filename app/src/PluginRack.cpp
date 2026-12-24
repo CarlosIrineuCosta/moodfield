@@ -220,6 +220,12 @@ void PluginRack::restart()
             attach (slot);
 }
 
+void PluginRack::keepPeak (Slot slot, const AudioBuffer<float>& audio, int numSamples) noexcept
+{
+    auto& peak = slots[slot].peak;
+    peak = jmax (peak.load(), audio.getMagnitude (0, 0, numSamples), audio.getMagnitude (1, 0, numSamples));
+}
+
 /** Each effect works on its own buffer, because a plugin can have more than two channels. */
 void PluginRack::runEffects (float* const* audio, int numSamples) noexcept
 {
@@ -234,10 +240,17 @@ void PluginRack::runEffects (float* const* audio, int numSamples) noexcept
         through.clear();
         for (int c = 0; c < 2; ++c)
             through.copyFrom (c, 0, audio[c], numSamples);
+        if (effect->getMainBusNumInputChannels() == 1) // A mono effect hears both sides.
+        {
+            through.addFrom (0, 0, audio[1], numSamples);
+            through.applyGain (0, 0, numSamples, 0.5f);
+            through.clear (1, 0, numSamples);
+        }
         noMidi.clear();
         effect->processBlock (through, noMidi);
         if (effect->getMainBusNumOutputChannels() == 1)
             through.copyFrom (1, 0, through, 0, 0, numSamples);
+        keepPeak (slot, through, numSamples);
 
         const auto from = slot == reverb ? reverbMixNow : 1.0f;
         const auto to = slot == reverb ? reverbMix.load() : 1.0f;
@@ -272,6 +285,7 @@ const float* const* PluginRack::process (MidiBuffer& midi, int numSamples) noexc
         player->processBlock (view, midi);
         if (player->getMainBusNumOutputChannels() == 1)
             view.copyFrom (1, 0, view, 0, 0, numSamples);
+        keepPeak (instrument, view, numSamples);
         runEffects (view.getArrayOfWritePointers(), numSamples);
         result = source.getArrayOfReadPointers();
     }

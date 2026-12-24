@@ -4,6 +4,7 @@
 #include "AudioEngine.h"
 #include "MainView.h"
 #include "ControlSurface.h"
+#include "CrashRecord.h"
 #include "MidiMonitor.h"
 #include "PluginLibrary.h"
 #include "SpaceLinks.h"
@@ -57,6 +58,7 @@ public:
         folders.logFile().getParentDirectory().createDirectory();
         logger = std::make_unique<juce::FileLogger> (folders.logFile(), "Moodfield " + getApplicationVersion(), 1024 * 1024);
         juce::Logger::setCurrentLogger (logger.get());
+        CrashRecord::start (folders.logFile().getParentDirectory());
 
         engine = std::make_unique<AudioEngine> (arguments.contains ("--test-mode"));
         midi = std::make_unique<MidiMonitor>();
@@ -89,6 +91,8 @@ public:
         library.reset();
         midi.reset();
         engine.reset();
+        if (logger != nullptr)
+            CrashRecord::finish();
         juce::Logger::setCurrentLogger (nullptr);
         logger.reset();
     }

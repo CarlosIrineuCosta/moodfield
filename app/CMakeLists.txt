@@ -13,6 +13,7 @@ target_sources(moodfield PRIVATE
     src/AppFolders.cpp
     src/AudioEngine.cpp
     src/ControlSurface.cpp
+    src/CrashRecord.cpp
     src/Main.cpp
     src/MainView.cpp
     src/MidiMonitor.cpp
@@ -37,6 +38,8 @@ target_compile_definitions(moodfield PRIVATE
 target_link_libraries(moodfield PRIVATE
     moodfield-core
     moodfield-ui
+    dbghelp
+    psapi
     juce::juce_audio_devices
     juce::juce_audio_processors
     juce::juce_gui_extra

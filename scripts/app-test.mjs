@@ -79,10 +79,12 @@ try {
     };
   };
   // Ends the app without a goodbye, as a crash does, and starts it again.
-  const restart = async () => {
+  const restart = async (how) => {
+    const ended = once(app, 'exit');
+    if (how) await Promise.race([ended, run(`window.__JUCE__.backend.emitEvent('command', { name: 'testEnd', how: '${how}' })`)]);
+    else app.kill();
+    await ended;
     socket.close();
-    app.kill();
-    await once(app, 'exit');
     await sleep(1500);
     app = launch();
     await connect();
@@ -625,6 +627,13 @@ try {
     await until(`!!document.querySelector('.strip')`);
     await sleep(1000);
     check((await run(names3)) === 'Empty|Empty|Empty|Empty', `the app does not load that plugin again by itself (${await run(names3)})`);
+    }
+  }
+  if (basics) {
+    const log = () => readFileSync(join(data, 'logs/moodfield.log'), 'utf8');
+    for (const [how, words] of [['crash', 'It crashed: crash-'], ['exit', 'A module ended it: exit-'], [undefined, 'It left no record']]) {
+      await restart(how);
+      check(log().trim().split('\n').findLast((line) => line.includes('did not close normally'))?.includes(words), `the log tells why the last run ended (${how ?? 'stopped from outside'})`);
     }
   }
   socket.close();

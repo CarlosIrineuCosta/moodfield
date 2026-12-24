@@ -38,3 +38,18 @@ Read from the saved Surge XT settings on 23 December 2026, after the owner heard
 - "Basic Pad" sweeps its low-pass filter by about three octaves with one of its own LFOs.
 - An envelope with sustain at 0 still sounds until its decay ends. The decay of Surge XT goes up to 32 seconds.
 - Movement and Brightness start neutral on a new track. At Movement 0 and Brightness 100 %, the sound of the instrument passes unchanged.
+
+## Levels inside a track
+
+Measured on 24 December 2026 with a session of four tracks. The meters of a track and of the mix come after the fader. The effects come before it, so they get the full level of the instrument.
+
+| Track | After the instrument | Track meter |
+|---|---|---|
+| 1, Surge XT | +3.1 dB | -25.0 dB |
+| 2, JE8086 | -2.4 dB | -28.5 dB |
+| 3, OsTIrus | -5.8 dB (-0.8 dB after the delay) | -27.5 dB |
+| 4, OsTIrus | -14.2 dB | -23.3 dB |
+
+- These are sample peaks. The mix reached -12 dB, and the safety limiter did nothing at 0 dB master volume.
+- The path of Moodfield uses floating point numbers, so it does not clip here. An effect that models analog equipment can still distort.
+- A mono effect now hears both sides. Its output is still mono. Use the stereo version to keep the image.
