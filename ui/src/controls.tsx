@@ -23,6 +23,7 @@ export const ranges = {
   brightness: { label: 'Brightness', min: 0, max: 1, step: 0.01, text: percent },
   movement: { label: 'Movement', min: 0, max: 1, step: 0.01, text: percent },
   space: { label: 'Space', min: 0, max: 1, step: 0.01, text: percent },
+  blend: { label: 'Blend', min: 0, max: 1, step: 0.01, text: (v: number) => v < 0.005 ? 'Synth 1' : v > 0.995 ? 'Synth 2' : `${Math.round((1 - v) * 100)} : ${Math.round(v * 100)}` },
   master: { label: 'Master volume', min: -40, max: 10, step: 0.5, text: (v: number) => v <= -40 ? 'Silent' : signed(v) },
   speed: { label: 'Speed', min: -2, max: 3, step: 0.25, text: (v: number) => `${Number((2 ** v).toFixed(2))}x` },
 };
@@ -39,7 +40,7 @@ export function reading(id: string, meters?: Meters): { fill: number; text: stri
   const on = (value: boolean) => ({ fill: value ? 1 : 0, text: value ? 'On' : 'Off' });
   const [, key, number] = /^([a-z]+)(\d)$/.exec(id) ?? [];
   const track = meters.tracks[Number(number) - 1];
-  if (track) return key === 'mute' || key === 'solo' ? on(track[key]) : of(key as TrackKey, track[key as TrackKey]);
+  if (track) return key === 'mute' || key === 'solo' ? on(track[key]) : of(key as TrackKey | 'blend', track[key as TrackKey | 'blend']);
   if (id === 'master') return of('master', meters.volumeDb);
   if (id === 'speed') return { ...of('speed', Math.log2(meters.speed)), text: speedText(meters) };
   if (id === 'mood') return { fill: meters.mood / (moods.length - 1), text: moods[meters.mood] };

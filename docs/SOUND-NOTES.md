@@ -74,3 +74,12 @@ A block of 512 samples at 48 kHz gives 10.7 ms for all plugins. Before 0.01 the 
 | One core for each track | 0 | 32 % | 47 % |
 
 The first note of OsTIrus took 27 to 28 ms. The app now plays a silent chord while a synth loads, so this happens before the synth goes live.
+
+## Two synths on one track (0.02)
+
+- Both synths get the same notes. Blend moves between them with equal power. At each end only one synth sounds, at its own level.
+- The two effects, the reverb, Brightness and Movement come after the blend. The second synth costs its own work only.
+- Both synths keep running at every position of Blend, so a move never waits for a note.
+- In a MIDI file, Blend is CC 22.
+
+The Dev button shows two costs for each plugin. The first is its share of one audio buffer. The second is the time of its own threads, which the audio load does not show. A plugin such as OsTIrus does most of its work there. The threads are those that started while the plugin loaded, so a thread that starts later counts only in the total of the app.

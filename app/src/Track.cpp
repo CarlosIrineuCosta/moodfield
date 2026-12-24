@@ -248,6 +248,8 @@ void Track::render (const Block& block) noexcept
 {
     const auto n = block.numSamples;
     rendered = false;
+    const auto gain = jmax (0.0001f, voices[0].gain.load());
+    rack.setBlend (blend.load(), voices[1].gain.load() / gain);
     const auto* const* played = rack.process (midi, n);
 
     // The gate closes in 30 ms while a plugin changes.
@@ -258,7 +260,7 @@ void Track::render (const Block& block) noexcept
     if (played != nullptr && n <= (int) mix[0].size())
     {
         for (size_t c = 0; c < 2; ++c)
-            FloatVectorOperations::copyWithMultiply (mix[c].data(), played[c], soundGain.load(), n);
+            FloatVectorOperations::copyWithMultiply (mix[c].data(), played[c], gain, n);
         motion.setBrightness (brightness.load());
         motion.setMovement (movement.load());
         motion.process (mix[0].data(), mix[1].data(), n);

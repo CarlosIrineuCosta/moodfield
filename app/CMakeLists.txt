@@ -20,6 +20,7 @@ target_sources(moodfield PRIVATE
     src/MidiMonitor.cpp
     src/PluginLibrary.cpp
     src/PluginRack.cpp
+    src/ProcessCost.cpp
     src/SessionStore.cpp
     src/SoundBanks.cpp
     src/SpaceLinks.cpp

@@ -149,3 +149,8 @@ dd { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
 @media (max-width: 800px) { .tracks { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 800px) { .settings, .master, .session { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+/* The dev view: what the plugins cost. */
+.cost { grid-column: 1 / -1; margin: 0 0 4px; padding: 0 9px; color: var(--tf-ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dev { position: fixed; right: 12px; bottom: 12px; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 8px 14px; border: 1px solid var(--tf-line); border-radius: 6px; background: var(--tf-panel); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
+main:has(+ .dev) { padding-bottom: 72px; }

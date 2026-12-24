@@ -1,7 +1,7 @@
 import { Popover } from 'radix-ui';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
 
-import { type Meters, type Mode, type PluginState, type RackState, send } from './bridge';
+import { type Cost, type Costs, type Meters, type Mode, type PluginState, type RackState, send } from './bridge';
 import { Bar, Choice, noteName, trackKeys, TrackSign } from './controls';
 
 type Plugin = NonNullable<PluginState['plugins']>[number];
@@ -73,10 +73,22 @@ const PluginMenu = memo(function PluginMenu({ plugins, instrument, start, onPick
   );
 });
 
+/** The readings for the dev view, or nothing while it is off. */
+export const DevCosts = createContext<Costs | undefined>(undefined);
+export const memoryText = (mb: number) => mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+
+function CostLine({ cost, budget }: { cost?: Cost; budget: number }) {
+  if (!cost || !budget) return null;
+  const share = (ms: number) => `${(100 * ms / budget).toFixed(1)} %`;
+  return <p className="cost" title="Share of one audio buffer, its worst moment, how many processor threads it keeps busy outside the audio, and the memory that it took while it loaded">
+    {share(cost.meanMs)}, worst {share(cost.worstMs)}<br />{cost.cores.toFixed(2)} threads, {memoryText(cost.memoryMb)}</p>;
+}
+
 /** One plugin place. It opens a menu to choose, open or remove the plugin. */
 function Slot(props: { label: string; name?: string; missing?: string; track: number; slot: number; master?: boolean; library?: PluginState; link?: { name: string; learning: boolean } }) {
   const { track, slot, master, name, link } = props;
   const [open, setOpen] = useState(false);
+  const costs = useContext(DevCosts);
   const id = master ? `master-${slot}` : `slot-${track}-${slot}`;
   const act = (command: Parameters<typeof send>[0]) => { send(command); setOpen(false); };
   return (
@@ -95,15 +107,19 @@ function Slot(props: { label: string; name?: string; missing?: string; track: nu
               {link.learning ? 'Open the window of the plugin and move the control that Space must follow.'
                 : link.name ? `Space moves "${link.name}".` : 'This plugin has no known mix control. Space mixes the sound before and after it.'}
             </p>}
-            <PluginMenu plugins={props.library?.plugins ?? []} instrument={slot === 0} start={link ? 'Reverb' : ''}
+            <PluginMenu plugins={props.library?.plugins ?? []} instrument={slot === 0 || slot === 4} start={link ? 'Reverb' : ''}
               onPick={(plugin) => act({ name: 'loadPlugin', track, slot, id: plugin, master })} />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
       <button className="open-window" disabled={!name} aria-label={`Open the window of ${name || props.label}`} onClick={() => send({ name: 'openPlugin', track, slot, master })}>Open</button>
+      {name && costs && <CostLine cost={(master ? costs.master : costs.tracks[track])[slot]} budget={costs.budgetMs} />}
     </div>
   );
 }
+
+/** The names of the sounds that a track plays. */
+export const soundsOf = (track: RackState['tracks'][number]) => [0, 4].map((slot, i) => track.sounds[i] || track.slots[slot]).filter(Boolean).join(' + ');
 
 export function Tracks({ meters, modes, rack, library, selected, onSelect }: { meters: Meters; modes: Mode[]; rack?: RackState; library?: PluginState; selected: number; onSelect: (track: number) => void }) {
   return (
@@ -111,12 +127,16 @@ export function Tracks({ meters, modes, rack, library, selected, onSelect }: { m
       {meters.tracks.map((track, i) => {
         const mine = rack?.tracks[i];
         const mode = modes.find((m) => m.id === track.notes);
+        const place = (label: string, slot: number) => (
+          <Slot key={slot} label={label} name={mine?.slots[slot]} missing={mine?.missing[slot]} track={i} slot={slot} library={library}
+            link={slot === 3 && mine ? { name: mine.spaceLink, learning: mine.learningSpace } : undefined} />
+        );
         const works = { density: !!mode?.density, length: !!mode?.length, space: !!mine?.slots[3] };
         return (
           <div key={i} className={i === selected ? 'strip selected' : 'strip'}>
             <button className="pick" aria-pressed={i === selected} onClick={() => onSelect(i)}>
               <TrackSign track={i} /><strong>Track {i + 1}</strong>
-              <span>{mine?.sound || mine?.slots[0] || 'Empty'}</span>
+              <span>{mine ? soundsOf(mine) || 'Empty' : 'Empty'}</span>
             </button>
             <div className="meter" aria-hidden="true"><div style={{ transform: `scaleX(${Math.max(0, Math.min(1, (track.peakDb + 60) / 54))})` }} /></div>
             <p className="sounding">{track.sounding.map(noteName).join(' ') || 'Silent'}</p>
@@ -136,10 +156,11 @@ export function Tracks({ meters, modes, rack, library, selected, onSelect }: { m
                   onChange={(value) => send({ name: 'track', track: i, key, value })} />
               ))}
             </div>
-            {['Synth', 'Effect 1', 'Effect 2', 'Reverb'].map((label, slot) => (
-              <Slot key={slot} label={label} name={mine?.slots[slot]} missing={mine?.missing[slot]} track={i} slot={slot} library={library}
-                link={slot === 3 && mine ? { name: mine.spaceLink, learning: mine.learningSpace } : undefined} />
-            ))}
+            {place('Synth 1', 0)}
+            {place('Synth 2', 4)}
+            <Bar id={`blend-${i}`} control={`blend${i + 1}`} kind="blend" value={track.blend} disabled={!mine?.slots[0] || !mine.slots[4]} note={mine?.slots[0] && mine.slots[4] ? undefined : 'Needs two synths'}
+              onChange={(value) => send({ name: 'track', track: i, key: 'blend', value })} />
+            {['Effect 1', 'Effect 2', 'Reverb'].map((label, n) => place(label, n + 1))}
           </div>
         );
       })}

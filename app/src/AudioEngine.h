@@ -47,7 +47,7 @@ public:
 
     /** Loads a Surge XT preset, matches its level and plays it. */
     /** Without a gain, the app measures the preset. */
-    bool playSurgePreset (Track&, const juce::File&, std::optional<float> gainDb);
+    bool playSurgePreset (Track&, PluginRack::Slot, const juce::File&, std::optional<float> gainDb);
 
     /** Silences and clears everything that sounds, then leaves the audio on. */
     void panic();
@@ -82,6 +82,9 @@ public:
     /** Also resets the peak, so call it from one place only. */
     juce::var meters();
     juce::String summary();
+
+    /** What each plugin and the whole app cost since the last call. Call it once each second. */
+    juce::var costs();
 
 private:
     struct Manager final : juce::AudioDeviceManager
@@ -122,6 +125,7 @@ private:
     int xRunsAtStart = 0;
     int quietReadings = 0;
     int dropoutsLogged = 0;
+    double costsAt = 0.0, cpuBefore = 0.0;
     void logDropouts();
     juce::uint32 startedAt = 0, stoppedAt = 0;
 
@@ -140,7 +144,7 @@ private:
     std::atomic<bool> masterOpen { true }, masterClosed { false };
     std::atomic<int> lateCallbacks { 0 };
     std::atomic<double> longestGapMs { 0.0 };
-    std::atomic<double> slowestBlockMs { 0.0 }, recentGapMs { 0.0 }, budgetMs { 0.0 };
+    std::atomic<double> worstBlockMs { 0.0 }, slowestBlockMs { 0.0 }, recentGapMs { 0.0 }, budgetMs { 0.0 };
     std::atomic<juce::int64> samplesPlayed { 0 };
     std::atomic<juce::uint64> badSamples { 0 };
     std::atomic<bool> resetCounters { false };

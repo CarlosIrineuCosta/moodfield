@@ -5,31 +5,25 @@
 
 using namespace juce;
 
-static String mimeType (const String& name)
+/** Writes the screen into the data folder and returns its address. As a local file it opens at once. The browser asks
+    a server of Microsoft about every https page, also about one that never leaves the computer. */
+static String writePage (const File& folder)
 {
-    if (name.endsWith (".html"))  return "text/html";
-    if (name.endsWith (".js"))    return "text/javascript";
-    if (name.endsWith (".css"))   return "text/css";
-    if (name.endsWith (".woff2")) return "font/woff2";
-    if (name.endsWith (".svg"))   return "image/svg+xml";
-    return "application/octet-stream";
-}
-
-static std::optional<WebBrowserComponent::Resource> findResource (const String& url)
-{
-    const auto path = url.upToFirstOccurrenceOf ("?", false, false);
-    const auto name = path == "/" ? String ("index.html") : path.fromLastOccurrenceOf ("/", false, false);
-
+    folder.createDirectory();
     for (int i = 0; i < UiData::namedResourceListSize; ++i)
     {
-        if (name == UiData::originalFilenames[i])
-        {
-            int size = 0;
-            const auto* data = reinterpret_cast<const std::byte*> (UiData::getNamedResource (UiData::namedResourceList[i], size));
-            return WebBrowserComponent::Resource { { data, data + size }, mimeType (name) };
-        }
+        int size = 0;
+        const auto* data = UiData::getNamedResource (UiData::namedResourceList[i], size);
+        if (! folder.getChildFile (UiData::originalFilenames[i]).replaceWithData (data, (size_t) size))
+            Logger::writeToLog ("The screen could not be written: " + String (UiData::originalFilenames[i]));
     }
-    return {};
+    return URL (folder.getChildFile ("index.html")).toString (false);
+}
+
+/** The browser shows this page and nothing else. */
+bool MainView::Browser::pageAboutToLoad (const String& address)
+{
+    return address == "about:blank" || (address.startsWithIgnoreCase ("file:") && address.endsWith ("/page/index.html"));
 }
 
 MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionStore& s, ControlSurface& c, SpaceLinks& k, const AppFolders& f)
@@ -46,7 +40,6 @@ MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionSto
                                                 .withUserDataFolder (f.webView())
                                                 .withBackgroundColour (Colour (0xff0b0d12)))
                    .withNativeIntegrationEnabled()
-                   .withResourceProvider ([] (const String& url) { return findResource (url); })
                    .withEventListener ("command", [this] (var command) { handleCommand (command); }))
 {
     addAndMakeVisible (browser);
@@ -59,7 +52,7 @@ MainView::MainView (AudioEngine& e, MidiMonitor& m, PluginLibrary& l, SessionSto
     engine.take.onEnd = [this] { saveTake (true); };
     openSavedDevice();
     readBanks();
-    browser.goToURL (WebBrowserComponent::getResourceProviderRoot());
+    browser.goToURL (writePage (folders.page()));
     startTimerHz (20);
 }
 
@@ -102,6 +95,12 @@ void MainView::openDevice (const String& type, const String& device, double rate
     }
 }
 
+static void forgetSound (Track& track, PluginRack::Slot slot)
+{
+    track.voice (slot).sound.clear();
+    track.voice (slot).soundId.clear();
+}
+
 void MainView::handleCommand (const var& command)
 {
     const auto name = command["name"].toString();
@@ -134,11 +133,8 @@ void MainView::handleCommand (const var& command)
     else if (name == "removePlugin")
     {
         engine.removePlugin (track, slot);
-        if (slot == PluginRack::instrument)
-        {
-            track.sound.clear();
-            track.soundId.clear();
-        }
+        if (PluginRack::isInstrument (slot))
+            forgetSound (track, slot);
         sendRack();
     }
     else if (name == "openPlugin")
@@ -167,7 +163,7 @@ void MainView::handleCommand (const var& command)
     else if (name == "nextChord")
         engine.nextChord();
     else if (name == "sound")
-        playSound (trackIndex, command["sound"].toString());
+        playSound (trackIndex, slot, command["sound"].toString());
     else if (name == "learn")
         controls.learn ((int) command["control"], (bool) command["all"]);
     else if (name == "skipLearn")
@@ -205,6 +201,8 @@ void MainView::handleCommand (const var& command)
     // The state message lists all devices. Frequent commands do not need it.
     if (name == "state" || name == "open" || name == "rescan")
         sendState();
+    if (name == "state")
+        session.screenIsReady();
 }
 
 void MainView::setTrack (Track& track, const String& key, const var& value)
@@ -217,6 +215,7 @@ void MainView::setTrack (Track& track, const String& key, const var& value)
     else if (key == "brightness") track.brightness = number (0.0f, 1.0f);
     else if (key == "density")    track.density = number (0.0f, 1.0f);
     else if (key == "length")     track.length = number (0.0f, 1.0f);
+    else if (key == "blend")      track.blend = number (0.0f, 1.0f);
     else if (key == "mute")       track.mute = (bool) value;
     else if (key == "solo")       track.solo = (bool) value;
     else if (key == "notes")      track.setNotes (Track::notesFrom (value.toString()));
@@ -240,29 +239,40 @@ void MainView::readBanks()
     banks.read (surgeData());
 }
 
-void MainView::playSound (int trackIndex, const String& id)
+/** A new second instrument must be heard, so the blend moves to the middle. */
+static void showSecond (Track& track, PluginRack::Slot slot, bool wasEmpty)
+{
+    if (slot == PluginRack::instrument2 && wasEmpty && track.blend < 0.01f)
+        track.blend = 0.5f;
+}
+
+void MainView::playSound (int trackIndex, PluginRack::Slot slot, const String& id)
 {
     const auto* found = banks.find (id);
-    if (found == nullptr)
+    if (found == nullptr || ! PluginRack::isInstrument (slot))
         return;
 
     sendRack (found->name);
-    Timer::callAfterDelay (50, [safe = SafePointer (this), trackIndex, wanted = *found]
+    Timer::callAfterDelay (50, [safe = SafePointer (this), trackIndex, slot, wanted = *found]
     {
         if (safe == nullptr)
             return;
         auto& track = safe->engine.track (trackIndex);
         String problem;
-        if (track.rack.name (PluginRack::instrument) != "Surge XT")
+        const auto wasEmpty = ! track.rack.has (slot);
+        if (track.rack.name (slot) != "Surge XT")
             for (const auto& type : safe->library.plugins())
                 if (isSurge (type))
-                    problem = safe->engine.loadPlugin (track, PluginRack::instrument, type);
-        if (problem.isEmpty() && ! safe->engine.playSurgePreset (track, safe->banks.folder().getChildFile (wanted.file), wanted.gainDb))
+                    problem = safe->engine.loadPlugin (track, slot, type);
+        if (problem.isEmpty() && ! safe->engine.playSurgePreset (track, slot, safe->banks.folder().getChildFile (wanted.file), wanted.gainDb))
             problem = "The preset did not load";
         safe->rackError = problem.isEmpty() ? String() : wanted.name + ": " + problem;
-        track.sound = problem.isEmpty() ? wanted.name : String();
-        track.soundId = problem.isEmpty() ? wanted.id : String();
-        Logger::writeToLog ("Sound " + wanted.name + ": " + (problem.isEmpty() ? "ok, gain " + String (Decibels::gainToDecibels (track.soundGain.load()), 1) + " dB" : problem));
+        auto& voice = track.voice (slot);
+        voice.sound = problem.isEmpty() ? wanted.name : String();
+        voice.soundId = problem.isEmpty() ? wanted.id : String();
+        if (problem.isEmpty())
+            showSecond (track, slot, wasEmpty);
+        Logger::writeToLog ("Sound " + wanted.name + ": " + (problem.isEmpty() ? "ok, gain " + String (Decibels::gainToDecibels (voice.gain.load()), 1) + " dB" : problem));
         safe->sendRack();
     });
 }
@@ -271,7 +281,7 @@ void MainView::loadPlugin (bool onMaster, int trackIndex, PluginRack::Slot slot,
 {
     for (const auto& type : library.plugins())
     {
-        if (type.createIdentifierString() != id || type.isInstrument != (slot == PluginRack::instrument) || (onMaster && type.isInstrument))
+        if (type.createIdentifierString() != id || type.isInstrument != PluginRack::isInstrument (slot) || (onMaster && type.isInstrument))
             continue;
 
         // A large plugin blocks this thread for a moment. Show its name first.
@@ -281,12 +291,13 @@ void MainView::loadPlugin (bool onMaster, int trackIndex, PluginRack::Slot slot,
             if (safe == nullptr)
                 return;
             auto& track = safe->engine.track (trackIndex);
+            const auto wasEmpty = ! track.rack.has (slot);
             const auto problem = onMaster ? safe->engine.loadMasterPlugin (slot, type) : safe->engine.loadPlugin (track, slot, type);
             safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
             if (type.isInstrument && problem.isEmpty())
             {
-                track.sound.clear();
-                track.soundId.clear();
+                forgetSound (track, slot);
+                showSecond (track, slot, wasEmpty);
             }
             safe->sendRack();
         });
@@ -307,8 +318,14 @@ void MainView::sendRackNow()
     {
         auto& track = engine.track (i);
         auto* item = new DynamicObject();
-        item->setProperty ("sound", track.sound);
-        item->setProperty ("soundId", track.soundId);
+        Array<var> sounds, soundIds;
+        for (const auto& voice : track.voices)
+        {
+            sounds.add (voice.sound);
+            soundIds.add (voice.soundId);
+        }
+        item->setProperty ("sounds", sounds);
+        item->setProperty ("soundIds", soundIds);
         Array<var> slots, missing;
         for (int slot = 0; slot < PluginRack::numSlots; ++slot)
         {
@@ -380,7 +397,11 @@ String MainView::saveTake (bool automatic)
     for (int i = 0; i < AudioEngine::numTracks; ++i)
     {
         auto& track = engine.track (i);
-        const auto sound = track.sound.isNotEmpty() ? track.sound : track.rack.name (PluginRack::instrument);
+        StringArray playing;
+        for (const auto slot : { PluginRack::instrument, PluginRack::instrument2 })
+            playing.add (track.voice (slot).sound.isNotEmpty() ? track.voice (slot).sound : track.rack.name (slot));
+        playing.removeEmptyStrings();
+        const auto sound = playing.joinIntoString (" and ");
         names.add ("Track " + String (i + 1) + " " + Track::modeOf (track.notes).text + (sound.isEmpty() ? "" : ", " + sound));
     }
     const auto title = File::createLegalFileName (session.current().isEmpty() ? String ("Moodfield") : session.current());
@@ -410,7 +431,9 @@ MainView::~MainView()
 
 void MainView::timerCallback()
 {
-    if (++ticks % 20 == 0 && folders.schemesFile().getLastModificationTime() != schemesTime)
+    if (++ticks % 20 == 0)
+        browser.emitEventIfBrowserIsVisible ("costs", engine.costs());
+    if (ticks % 20 == 0 && folders.schemesFile().getLastModificationTime() != schemesTime)
         sendSchemes();
     const auto meters = engine.meters();
     const bool playing = meters["playing"];

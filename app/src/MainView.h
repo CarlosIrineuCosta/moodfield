@@ -30,7 +30,7 @@ private:
     juce::String saveTake (bool automatic);
     void setTrack (Track&, const juce::String& key, const juce::var& value);
     void loadPlugin (bool onMaster, int trackIndex, PluginRack::Slot, const juce::String& id);
-    void playSound (int trackIndex, const juce::String& id);
+    void playSound (int trackIndex, PluginRack::Slot, const juce::String& id);
     void readBanks();
     juce::File surgeData() const;
     void timerCallback() override;
@@ -47,5 +47,10 @@ private:
     juce::Time schemesTime;
     int ticks = 0;
     bool wasPlaying = false;
-    juce::WebBrowserComponent browser;
+    struct Browser final : juce::WebBrowserComponent
+    {
+        using WebBrowserComponent::WebBrowserComponent;
+        bool pageAboutToLoad (const juce::String&) override;
+    };
+    Browser browser;
 };

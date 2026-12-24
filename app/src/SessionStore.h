@@ -10,10 +10,12 @@ class SessionStore final : private juce::Timer
 {
 public:
     SessionStore (AudioEngine&, PluginLibrary&, const AppFolders&);
-    ~SessionStore() override { if (isLoading()) folders.loadingFile().deleteFile(); } // A normal exit is not a crash.
+    ~SessionStore() override { if (! queue.empty()) folders.loadingFile().deleteFile(); } // A normal exit is not a crash.
 
     /** Opens the newest of the last session and the autosave. */
-    void openLast();
+    /** Waits for the screen, because a large plugin would hold it back. Without a screen it starts after ten seconds. */
+    void openLastWithScreen();
+    void screenIsReady();
     void saveLast();
 
     /** Returns the problem, or an empty string. An older session with this name becomes a backup. */
@@ -22,12 +24,14 @@ public:
     juce::StringArray names() const;
     juce::String current() const { return currentName; }
 
-    bool isLoading() const { return ! queue.empty(); }
+    bool isLoading() const { return waiting || ! queue.empty(); }
 
     /** Called when a plugin starts to load, with its name, and at the end, with an empty name. */
     std::function<void (const juce::String& loading, const juce::String& problem)> onProgress;
 
 private:
+    void openLast();
+    bool waiting = false; // The last session is not open yet, so nothing may be saved over it.
     static constexpr int master = AudioEngine::numTracks; // In the place of a track.
     struct Job { int track; PluginRack::Slot slot; juce::var saved; };
 

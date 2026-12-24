@@ -1,6 +1,6 @@
 // Drives the real app through its screen in test mode. No sound reaches the output.
 // The app runs on a hidden desktop, so it shows no window and never takes the keyboard.
-// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|play|sounds|tracks|modes]
+// Usage: node scripts/app-test.mjs <part of the device name> [seconds] [screenshot.png] [basics|play|sounds|tracks|vector|modes]
 // Without a part it runs all of them. They run together, except the last one, and except on an ASIO device, which only one app can use.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -19,7 +19,7 @@ if (!part) {
     console.log(`== ${name} ==\n${text.trim()}`);
     return code;
   };
-  const parts = ['basics', 'play', 'sounds', 'tracks', 'modes'];
+  const parts = ['basics', 'play', 'sounds', 'tracks', 'vector', 'modes'];
   const codes = [];
   if (/asio/i.test(device)) for (const name of parts) codes.push(await start(name));
   else {
@@ -44,7 +44,7 @@ for (const name of ['moodfield-test-crash', 'moodfield-test-hang', 'not-a-plugin
 const installed = join(process.env.CommonProgramFiles, 'VST3');
 const real = ['Surge XT', 'Surge XT Effects'].map((name) => join(installed, 'Surge Synth Team', `${name}.vst3`)).filter((file) => existsSync(file));
 
-const port = 9333 + ['basics', 'play', 'sounds', 'tracks', 'modes'].indexOf(part);
+const port = 9333 + ['basics', 'play', 'sounds', 'tracks', 'vector', 'modes'].indexOf(part);
 const launch = () => spawn(join(root, 'build/app/moodfield_artefacts/Release/Moodfield.exe'), ['--test-mode', '--inject-midi', '--hidden-desktop'], {
   cwd: data,
   env: {
@@ -98,8 +98,8 @@ try {
   const requests = [];
   const connect = async () => {
     let page;
-    for (let i = 0; i < 240 && !page; ++i) { // WebView2 first asks a server about the page, and that can take 20 seconds.
-      await sleep(250);
+    for (let i = 0; i < 300 && !page; ++i) {
+      await sleep(100);
       const pages = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
       page = pages.find((p) => p.type === 'page' && p.title === 'Moodfield');
     }
@@ -216,11 +216,11 @@ try {
   for (let i = 0; i < 15; ++i) { await cc(81 + i, 64); await sleep(60); }
   check(await until(`${learnText} === 'Turn the knob for Density: Track 1'`), 'the set-up asks for the new controls');
   await run(`document.querySelector('#stop-learn').click()`);
-  check(await until(`${learnText} === '35 of 43 controls are linked'`), 'the set-up can stop early');
+  check(await until(`${learnText} === '35 of 47 controls are linked'`), 'the set-up can stop early');
   await run(`document.querySelector('#learn-rest').click()`);
   check(await until(`${learnText} === 'Turn the knob for Density: Track 1'`), 'the set-up continues at the first new control');
-  for (let i = 0; i < 8; ++i) { await cc(97 + i, 64); await sleep(60); }
-  check(await until(`${learnText} === '43 of 43 controls are linked'`), 'all controls are linked');
+  for (let i = 0; i < 12; ++i) { await cc(97 + i, 64); await sleep(60); }
+  check(await until(`${learnText} === '47 of 47 controls are linked'`), 'all controls are linked');
   await sleep(700);
   await cc(1, 127);
   await cc(81, 0);
@@ -242,16 +242,16 @@ try {
   check(await until(`window.__controls?.sent.includes('CC 70 = 127, channel 2')`), 'a change on the screen goes back to the controller');
   await run(`document.querySelectorAll('.track-solo')[1].click()`);
   check(await until(`document.querySelectorAll('.track-solo')[1].getAttribute('aria-pressed') === 'false'`), 'Solo goes off again');
-  check(JSON.parse(readFileSync(join(data, 'controls.json'), 'utf8')).length === 43, 'the links are saved');
+  check(JSON.parse(readFileSync(join(data, 'controls.json'), 'utf8')).length === 47, 'the links are saved');
   await setVolume(-10);
 
   await call('Page.reload');
   await sleep(1500);
   await openTab('setup');
   check(await until(`${button}?.textContent.startsWith('Stop')`), 'the tone continues after the screen reloads');
-  const fonts = await run(`document.fonts.ready.then(() => ['500 16px Montserrat', '400 16px Roboto'].every((f) => document.fonts.check(f)))`);
+  const fonts = await run(`document.fonts.ready.then(() => ['Montserrat', 'Roboto'].every((name) => [...document.fonts].some((f) => f.family.includes(name) && f.status === 'loaded')))`);
   check(fonts, 'both fonts load');
-  const outside = requests.filter((url) => !/^(https:\/\/juce\.backend|data:|blob:)/.test(url));
+  const outside = requests.filter((url) => !/^(file:|data:|blob:)/.test(url));
   check(outside.length === 0, `no request leaves the app ${outside.join(' ')}`);
 
   await sleep(Math.max(0, Number(seconds) * 1000 - 3500));
@@ -517,6 +517,85 @@ try {
     await peak();
     check((await peak()) === -Infinity, 'the plugins stop');
 
+    }
+    if (part === 'vector') {
+    await run(`window.__JUCE__.backend.addEventListener('meters', (m) => { window.__m = m; })`);
+    const emit = (command) => run(`window.__JUCE__.backend.emitEvent('command', ${JSON.stringify(command)})`);
+    const session = async (name) => {
+      await emit({ name: 'saveSession', session: name });
+      const file = join(data, 'sessions', `${name}.json`);
+      for (let i = 0; i < 50 && !existsSync(file); ++i) await sleep(100);
+      await sleep(300);
+      return JSON.parse(readFileSync(file, 'utf8'));
+    };
+    await run(`${plugins}.click()`);
+    await run(`document.querySelector('#slot-0-1').click()`);
+    await until(`!!document.querySelector('.slot-remove')`);
+    await run(`document.querySelector('.slot-remove').click()`);
+    check(await run(`document.querySelector('#blend-0').disabled`), 'the blend waits for a second synth');
+    await openTab('sounds');
+    await until(`!!document.querySelector('.synth-choice button')`);
+    await run(`document.querySelectorAll('.synth-choice button')[1].click()`);
+    await sleep(200);
+    await run(`[...document.querySelectorAll('.sound')].find((b) => b.textContent === 'Drone Music').click()`);
+    check(await until(`!document.querySelector('#loading') && ${inSlot('slot-0-4', 'Surge XT')}`, 30000), 'a sound loads into the second synth');
+    await openTab('play');
+    check(await until(`document.querySelector('#blend-0').value === '0.5' && document.querySelector('.strip .pick span:last-child').textContent.endsWith(' + Drone Music')`), 'the blend moves to the middle, and the track shows both sounds');
+
+    // Held keys give a steady sound. At each end of the blend only one synth may be heard, at its own level.
+    const gains = (await session('Gains')).tracks[0];
+    await emit({ name: 'track', track: 0, key: 'notes', value: 'keys' });
+    for (const note of [50, 57, 64]) await emit({ name: 'key', track: 0, note, down: true });
+    const db = (gain) => 20 * Math.log10(gain);
+    const measure = async (blend) => {
+      await setFader('blend-0', blend);
+      await sleep(1500);
+      const top = [-100, -100, -100];
+      for (let i = 0; i < 50; ++i) {
+        const [out, first, second] = await run(`[__m.tracks[0].peakDb, __m.tracks[0].stagesDb[0], __m.tracks[0].stagesDb[4]]`);
+        [out, first + db(gains.soundGain), second + db(gains.soundGain2)].forEach((x, n) => { top[n] = Math.max(top[n], x); });
+        await sleep(50);
+      }
+      return top;
+    };
+    const [start, middle, end] = [await measure(0), await measure(0.5), await measure(1)];
+    const text = (r) => r.map((x) => x.toFixed(1)).join(' / ');
+    check(Math.abs(start[0] - start[1]) < 0.7, `at the left only synth 1 sounds (track / synth 1 / synth 2: ${text(start)} dB)`);
+    check(Math.abs(end[0] - end[2]) < 0.7, `at the right only synth 2 sounds (${text(end)} dB)`);
+    const loudestOfMiddle = Math.max(middle[1], middle[2]);
+    check(middle[0] > loudestOfMiddle - 6 && middle[0] < loudestOfMiddle + 3.1, `in the middle both sound, without a jump in level (${text(middle)} dB)`);
+
+    await run(`document.querySelector('#dev').click()`);
+    check(await until(`document.querySelectorAll('.cost').length === 2 && /^\\d+\\.\\d %, worst/.test(document.querySelector('.cost').textContent) && !!document.querySelector('.dev')`), 'the dev view shows the cost of each plugin');
+    await sleep(1500);
+    console.log(`       ${await run(`[...document.querySelectorAll('.cost, .dev')].map((x) => x.innerText.replace(/\\n+/g, ' ')).join(' | ')`)}`);
+    await picture('vector');
+    await run(`document.querySelector('#dev').click()`);
+    check(await until(`!document.querySelector('.cost, .dev')`), 'the dev view goes away');
+
+    await setFader('blend-0', 0.3);
+    await sleep(300);
+    const kept = (await session('Vector')).tracks[0];
+    check(kept.blend > 0.29 && kept.blend < 0.31 && kept.sound2 === 'Drone Music' && kept.slots[4]?.name === 'Surge XT', 'the session keeps the second synth and the blend');
+    await run(`document.querySelector('#slot-0-0').click()`);
+    await until(`!!document.querySelector('.slot-remove')`);
+    await run(`document.querySelector('.slot-remove').click()`);
+    check(await until(inSlot('slot-0-0', 'Empty')), 'the first synth can go');
+    const alone = await (async () => { await sleep(1500); let top = -100; for (let i = 0; i < 30; ++i) { top = Math.max(top, await run('__m.tracks[0].peakDb')); await sleep(50); } return top; })();
+    check(Math.abs(alone - end[0]) < 3, `the second synth alone plays at its full level (${alone.toFixed(1)} dB)`);
+    await emit({ name: 'openSession', session: 'Vector' });
+    await sleep(500);
+    check(await until(`!document.querySelector('#loading') && ${inSlot('slot-0-0', 'Surge XT')} && ${inSlot('slot-0-4', 'Surge XT')} && document.querySelector('#blend-0').value === '0.3'`, 40000), 'both synths and the blend come back with the session');
+    const back = (await session('Again')).tracks[0];
+    // The window of the first synth was open, and Surge keeps its zoom. The header has the length of the text.
+    const withoutZoom = (track) => { const text = plainState(track.slots[0].state); return text.slice(text.indexOf('<?xml')).replace(/(<instanceZoomFactor v=)"-?\d+"/, '$1'); };
+    check(back.slots[4].state === kept.slots[4].state && withoutZoom(back) === withoutZoom(kept) && back.soundGain2 === kept.soundGain2, 'both synths get exactly the same settings back');
+
+    await run(`window.__blocked = 0; document.addEventListener('securitypolicyviolation', () => { ++window.__blocked; }); fetch('https://juce.backend/x').catch(() => {})`);
+    check(await until(`window.__blocked === 1`), 'the page cannot use the network');
+    await run(`location.href = 'https://juce.backend/'`);
+    await sleep(1000);
+    check(await run(`location.protocol === 'file:' && !!document.querySelector('.strip')`), 'the app shows no other page');
     }
     if (part === 'modes') {
     // Track 1 plays the chord, track 2 the rhythm, track 3 the melody and track 4 the second melody.

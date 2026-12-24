@@ -55,9 +55,14 @@ var SessionStore::describe()
     {
         auto& track = engine.track (i);
         auto* item = new DynamicObject();
-        item->setProperty ("sound", track.sound);
-        item->setProperty ("soundId", track.soundId);
-        item->setProperty ("soundGain", track.soundGain.load());
+        for (size_t v = 0; v < 2; ++v)
+        {
+            const String end = v == 0 ? "" : "2"; // The first names are older than the second instrument.
+            item->setProperty ("sound" + end, track.voices[v].sound);
+            item->setProperty ("soundId" + end, track.voices[v].soundId);
+            item->setProperty ("soundGain" + end, track.voices[v].gain.load());
+        }
+        item->setProperty ("blend", track.blend.load());
         item->setProperty ("notes", Track::nameOf (track.notes));
         item->setProperty ("style", track.style.load());
         item->setProperty ("mute", track.mute.load());
@@ -103,8 +108,11 @@ void SessionStore::apply (const var& session)
         auto& track = engine.track (i);
         const auto saved = slotOf (session["tracks"], i);
         track.releaseKeys();
-        track.sound = saved["sound"].toString();
-        track.soundId = saved.hasProperty ("soundId") ? saved["soundId"].toString() : track.sound;
+        track.voices[0].sound = saved["sound"].toString();
+        track.voices[0].soundId = saved.hasProperty ("soundId") ? saved["soundId"].toString() : track.voices[0].sound;
+        track.voices[1].sound = saved["sound2"].toString();
+        track.voices[1].soundId = saved["soundId2"].toString();
+        track.blend = number (saved["blend"], 0.0f, 1.0f, 0.0f);
         track.setNotes (Track::notesFrom (saved["notes"].toString()));
         track.setStyle ((int) saved["style"]); // An older session has none.
         track.mute = (bool) saved["mute"];
@@ -125,9 +133,10 @@ void SessionStore::apply (const var& session)
                 track.missing[(size_t) place] = item;
                 queue.push_back ({ i, place, item });
             }
-        track.soundGain = number (saved["soundGain"], 0.0f, 4.0f, 1.0f);
+        track.voices[0].gain = number (saved["soundGain"], 0.0f, 4.0f, 1.0f);
+        track.voices[1].gain = number (saved["soundGain2"], 0.0f, 4.0f, 1.0f);
     }
-    for (int slot = PluginRack::effect1; slot < PluginRack::numSlots; ++slot)
+    for (int slot = PluginRack::effect1; slot <= PluginRack::effect3; ++slot)
     {
         engine.removeMasterPlugin ((PluginRack::Slot) slot);
         if (const auto item = slotOf (session["master"], slot); item.isObject())
@@ -160,7 +169,8 @@ void SessionStore::loadNext()
             return;
         const auto job = safe->queue.front();
         auto& track = safe->engine.track (job.track);
-        const auto wantedGain = track.soundGain.load();
+        auto& gain = track.voice (job.slot).gain;
+        const auto wantedGain = gain.load();
 
         PluginDescription type;
         String problem = "The entry is damaged";
@@ -176,8 +186,8 @@ void SessionStore::loadNext()
         }
         if (problem.isEmpty())
         {
-            if (job.track != master)
-                track.soundGain = wantedGain;
+            if (job.track != master && PluginRack::isInstrument (job.slot))
+                gain = wantedGain;
         }
         else
             safe->problems.add (job.saved["name"].toString() + (job.track == master ? String (" on the master") : " on track " + String (job.track + 1)) + " did not load: " + problem + ".");
@@ -232,8 +242,22 @@ StringArray SessionStore::names() const
     return list;
 }
 
+void SessionStore::openLastWithScreen()
+{
+    waiting = true;
+    Timer::callAfterDelay (10000, [safe = WeakReference<SessionStore> (this)] { if (safe != nullptr) safe->openLast(); });
+}
+
+void SessionStore::screenIsReady()
+{
+    if (waiting) // The screen gets a moment to draw.
+        Timer::callAfterDelay (100, [safe = WeakReference<SessionStore> (this)] { if (safe != nullptr) safe->openLast(); });
+}
+
 void SessionStore::openLast()
 {
+    if (! std::exchange (waiting, false))
+        return;
     auto file = folders.sessionFile();
     if (const auto other = folders.autosaveFile(); other.existsAsFile() && other.getLastModificationTime() > file.getLastModificationTime())
         file = other;

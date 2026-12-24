@@ -27,12 +27,14 @@ PluginRack::PluginRack()
 
 PluginRack::~PluginRack()
 {
-    for (auto slot : { effect3, effect2, effect1, instrument })
+    for (auto slot : { effect3, effect2, effect1, instrument2, instrument })
         remove (slot);
 }
 
 String PluginRack::load (Slot slot, const PluginDescription& description, const MemoryBlock& state, const std::function<void()>& beforeChange)
 {
+    auto threads = std::make_unique<ProcessCost::NewThreads>();
+    const auto memory = ProcessCost::memoryMb();
     String error;
     auto plugin = formats.createPluginInstance (description, rate, block, error);
     if (plugin == nullptr)
@@ -47,7 +49,7 @@ String PluginRack::load (Slot slot, const PluginDescription& description, const 
     if (! state.isEmpty())
         plugin->setStateInformation (state.getData(), (int) state.getSize());
 
-    if (slot == instrument)
+    if (isInstrument (slot))
         warmUp (*plugin);
     if (beforeChange)
         beforeChange();
@@ -56,6 +58,10 @@ String PluginRack::load (Slot slot, const PluginDescription& description, const 
     slots[slot].restored = ! state.isEmpty();
     ++slots[slot].revision;
     attach (slot);
+    threads->collect();
+    slots[slot].threadSeconds = threads->cpuSeconds();
+    slots[slot].threads = std::move (threads);
+    slots[slot].memoryMb = jmax (0.0, ProcessCost::memoryMb() - memory);
     return {};
 }
 
@@ -79,6 +85,7 @@ void PluginRack::remove (Slot slot)
     if (item.plugin == nullptr)
         return;
     ++item.revision;
+    item.threads.reset();
     if (detach (slot))
         item.plugin.reset();
     else
@@ -136,17 +143,17 @@ float PluginRack::measure (AudioPluginInstance& synth)
     double loudest = 0.0;
     for (int window = 0; window < 12; ++window) // Three seconds.
     {
-        double sum = 0.0;
+        double energy = 0.0;
         for (int i = 0; i < blocksInWindow; ++i)
         {
             buffer.clear();
             synth.processBlock (buffer, midi);
             midi.clear();
             for (int c = 0; c < 2; ++c)
-                sum += square ((double) buffer.getRMSLevel (c, 0, block)) / (2.0 * blocksInWindow);
+                energy += square ((double) buffer.getRMSLevel (c, 0, block)) / (2.0 * blocksInWindow);
         }
-        if (std::isfinite (sum))
-            loudest = jmax (loudest, sum);
+        if (std::isfinite (energy))
+            loudest = jmax (loudest, energy);
     }
     for (int note : { 50, 57, 64 })
         midi.addEvent (MidiMessage::noteOff (1, note), 0);
@@ -157,15 +164,15 @@ float PluginRack::measure (AudioPluginInstance& synth)
     return (float) Decibels::gainToDecibels (std::sqrt (loudest), -100.0);
 }
 
-bool PluginRack::loadSurgePreset (const File& file, float* loudnessDb)
+bool PluginRack::loadSurgePreset (Slot slot, const File& file, float* loudnessDb)
 {
     // Surge keeps the same data in an .fxp file, after a header of 60 bytes, and in its plugin state.
     MemoryBlock data, state;
-    if (! has (instrument) || ! file.loadFileAsData (data) || data.getSize() < 64
+    if (! has (slot) || ! file.loadFileAsData (data) || data.getSize() < 64
         || std::memcmp (static_cast<const char*> (data.getData()) + 16, "cjs3", 4) != 0)
         return false;
 
-    auto& synth = *slots[instrument].plugin;
+    auto& synth = *slots[slot].plugin;
     synth.getStateInformation (state);
     const auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
     auto* component = xml != nullptr ? xml->getChildByName ("IComponent") : nullptr;
@@ -178,7 +185,7 @@ bool PluginRack::loadSurgePreset (const File& file, float* loudnessDb)
     state.reset();
     AudioProcessor::copyXmlToBinary (*xml, state);
     // Surge blocks its audio while it changes the preset. The other tracks must not wait for it.
-    if (! detach (instrument))
+    if (! detach (slot))
         return false;
     synth.setStateInformation (state.getData(), (int) state.getSize());
     if (loudnessDb != nullptr)
@@ -186,7 +193,7 @@ bool PluginRack::loadSurgePreset (const File& file, float* loudnessDb)
         *loudnessDb = measure (synth);
         synth.setStateInformation (state.getData(), (int) state.getSize()); // Forgets the measured notes.
     }
-    attach (instrument);
+    attach (slot);
     return true;
 }
 
@@ -241,6 +248,8 @@ void PluginRack::prepare (double sampleRate, int blockSize)
     running = false;
     rate = sampleRate;
     block = blockSize;
+    sum.setSize (2, block);
+    midiOfSecond.ensureSize (8192);
     for (auto slot : allSlots)
         if (has (slot) && detach (slot))
             attach (slot);
@@ -268,6 +277,23 @@ void PluginRack::run (Slot slot, AudioPluginInstance& item, AudioBuffer<float>& 
     const auto ms = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - begin) * 1000.0;
     auto& slowest = slots[slot].slowestMs;
     slowest = jmax (slowest.load(), ms);
+    slots[slot].worstMs = jmax (slots[slot].worstMs.load(), ms);
+    slots[slot].totalMs = slots[slot].totalMs.load() + ms;
+    ++slots[slot].runs;
+}
+
+PluginRack::Cost PluginRack::takeCost (Slot slot, double seconds)
+{
+    auto& item = slots[slot];
+    const auto total = item.totalMs.load();
+    const auto runs = item.runs.load();
+    const auto threadTime = item.threads != nullptr ? item.threads->cpuSeconds() : item.threadSeconds;
+    const Cost cost { runs > item.runsBefore ? (total - item.totalMsBefore) / (runs - item.runsBefore) : 0.0, item.worstMs.exchange (0.0),
+                      seconds > 0.0 ? jmax (0.0, threadTime - item.threadSeconds) / seconds : 0.0, item.memoryMb };
+    item.totalMsBefore = total;
+    item.runsBefore = runs;
+    item.threadSeconds = threadTime;
+    return cost;
 }
 
 /** Each effect works on its own buffer, because a plugin can have more than two channels. */
@@ -317,21 +343,46 @@ void PluginRack::runEffects (float* const* audio, int numSamples) noexcept
     }
 }
 
+/** Adds one instrument to the sum. Returns false if there is none. */
+bool PluginRack::play (Slot slot, MidiBuffer& midi, int numSamples, float gain) noexcept
+{
+    auto* player = slots[slot].live.load();
+    auto& source = slots[slot].buffer;
+    if (player == nullptr || numSamples > source.getNumSamples())
+        return false;
+    AudioBuffer<float> view (source.getArrayOfWritePointers(), source.getNumChannels(), numSamples);
+    view.clear();
+    run (slot, *player, view, midi);
+    if (player->getMainBusNumOutputChannels() == 1)
+        view.copyFrom (1, 0, view, 0, 0, numSamples);
+    keepPeak (slot, view, numSamples);
+
+    auto& now = blendNow[slot == instrument ? 0 : 1];
+    for (int c = 0; c < 2; ++c)
+        sum.addFromWithRamp (c, 0, view.getReadPointer (c), numSamples, now, gain);
+    now = gain;
+    return true;
+}
+
 const float* const* PluginRack::process (MidiBuffer& midi, int numSamples) noexcept
 {
     const float* const* result = nullptr;
-    auto* player = slots[instrument].live.load();
-    auto& source = slots[instrument].buffer;
-    if (player != nullptr && numSamples <= source.getNumSamples())
+    if (hasPlayer() && numSamples <= sum.getNumSamples())
     {
-        AudioBuffer<float> view (source.getArrayOfWritePointers(), source.getNumChannels(), numSamples);
-        view.clear();
-        run (instrument, *player, view, midi);
-        if (player->getMainBusNumOutputChannels() == 1)
-            view.copyFrom (1, 0, view, 0, 0, numSamples);
-        keepPeak (instrument, view, numSamples);
-        runEffects (view.getArrayOfWritePointers(), numSamples);
-        result = source.getArrayOfReadPointers();
+        // Equal power, because the two sounds are different.
+        const auto both = slots[instrument].live.load() != nullptr && slots[instrument2].live.load() != nullptr;
+        const auto angle = blend.load() * MathConstants<float>::halfPi;
+        const auto first = both ? std::cos (angle) : 1.0f, second = both ? std::sin (angle) : 1.0f;
+        midiOfSecond.clear();
+        midiOfSecond.addEvents (midi, 0, numSamples, 0); // A plugin can change its MIDI buffer.
+        sum.clear (0, numSamples);
+        const auto a = play (instrument, midi, numSamples, first);
+        const auto b = play (instrument2, midiOfSecond, numSamples, second * secondGain.load());
+        if (a || b)
+        {
+            runEffects (sum.getArrayOfWritePointers(), numSamples);
+            result = sum.getArrayOfReadPointers();
+        }
     }
     ++passes;
     return result;

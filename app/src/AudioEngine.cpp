@@ -67,6 +67,7 @@ void AudioEngine::recordControls()
         take.addControl (i, 91, t.space);
         take.addControl (i, 20, t.density);
         take.addControl (i, 21, t.length);
+        take.addControl (i, 22, t.blend);
     }
     take.addTempo (100.0 * moodfield::StepClock::paceOf (speed));
     take.addMood (mood);
@@ -131,7 +132,7 @@ String AudioEngine::open (const String& type, const String& device, double sampl
 
 bool AudioEngine::hasInstrument() const
 {
-    return std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.rack.has (PluginRack::instrument); });
+    return std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.rack.has (PluginRack::instrument) || t.rack.has (PluginRack::instrument2); });
 }
 
 void AudioEngine::start (Source newSource)
@@ -182,16 +183,16 @@ void AudioEngine::setKey (int trackIndex, int note, bool down)
 
 static constexpr float soundLevelDb = -20.0f; // Every measured sound gets this level.
 
-bool AudioEngine::playSurgePreset (Track& t, const File& file, std::optional<float> gainDb)
+bool AudioEngine::playSurgePreset (Track& t, PluginRack::Slot slot, const File& file, std::optional<float> gainDb)
 {
     if (wantSound && source != Source::plugins)
         fadeOutAndWait();
     auto loudness = -100.0f;
     if (! t.whileSilent (running, [&]
         {
-            const auto loaded = t.rack.loadSurgePreset (file, gainDb ? nullptr : &loudness);
+            const auto loaded = t.rack.loadSurgePreset (slot, file, gainDb ? nullptr : &loudness);
             if (loaded)
-                t.soundGain = Decibels::decibelsToGain (gainDb.value_or (jlimit (-24.0f, 6.0f, soundLevelDb - loudness)));
+                t.voice (slot).gain = Decibels::decibelsToGain (gainDb.value_or (jlimit (-24.0f, 6.0f, soundLevelDb - loudness)));
             return loaded;
         }))
         return false;
@@ -228,8 +229,8 @@ String AudioEngine::loadPlugin (Track& t, PluginRack::Slot slot, const PluginDes
     if (error.isEmpty())
     {
         t.missing[(size_t) slot] = var();
-        if (slot == PluginRack::instrument)
-            t.soundGain = 1.0f;
+        if (PluginRack::isInstrument (slot))
+            t.voice (slot).gain = 1.0f;
     }
     Logger::writeToLog ("Load " + description.name + " on track " + String (&t - tracks.data() + 1) + ": " + (error.isEmpty() ? "ok" : error));
     return error;
@@ -365,6 +366,7 @@ var AudioEngine::meters()
         item->setProperty ("brightness", t.brightness.load());
         item->setProperty ("density", t.density.load());
         item->setProperty ("length", t.length.load());
+        item->setProperty ("blend", t.blend.load());
         item->setProperty ("peakDb", Decibels::gainToDecibels (t.peak.exchange (0.0f), -100.0f));
         Array<var> stages; // After each plugin, before the fader. An overload can hide here.
         for (int slot = 0; slot < PluginRack::numSlots; ++slot)
@@ -400,6 +402,41 @@ var AudioEngine::meters()
     root->setProperty ("load", manager.getCpuUsage() * 100.0);
     root->setProperty ("dropouts", dropouts());
     root->setProperty ("seconds", seconds());
+    return var (root);
+}
+
+var AudioEngine::costs()
+{
+    const auto now = ProcessCost::secondsNow(), cpu = ProcessCost::cpuSeconds(), passed = costsAt > 0.0 ? now - costsAt : 0.0;
+    auto* root = new DynamicObject();
+    root->setProperty ("budgetMs", budgetMs.load());
+    root->setProperty ("worstBlockMs", worstBlockMs.exchange (0.0));
+    root->setProperty ("cores", passed > 0.0 ? (cpu - cpuBefore) / passed : 0.0);
+    root->setProperty ("allCores", ProcessCost::numThreadsOfCpu());
+    root->setProperty ("memoryMb", ProcessCost::memoryMb());
+    costsAt = now;
+    cpuBefore = cpu;
+
+    const auto describeRack = [passed] (PluginRack& rack)
+    {
+        Array<var> list;
+        for (int slot = 0; slot < PluginRack::numSlots; ++slot)
+        {
+            const auto cost = rack.takeCost ((PluginRack::Slot) slot, passed);
+            auto* item = new DynamicObject();
+            item->setProperty ("meanMs", cost.meanMs);
+            item->setProperty ("worstMs", cost.worstMs);
+            item->setProperty ("cores", cost.cores);
+            item->setProperty ("memoryMb", cost.memoryMb);
+            list.add (var (item));
+        }
+        return list;
+    };
+    Array<var> list;
+    for (auto& t : tracks)
+        list.add (describeRack (t.rack));
+    root->setProperty ("tracks", list);
+    root->setProperty ("master", describeRack (masterEffects));
     return var (root);
 }
 
@@ -618,5 +655,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const*, int, fl
                 FloatVectorOperations::clear (outputs[c], numSamples);
 
     budgetMs = 1000.0 * numSamples / rate;
-    slowestBlockMs = jmax (slowestBlockMs.load(), Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - now) * 1000.0);
+    const auto blockMs = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - now) * 1000.0;
+    slowestBlockMs = jmax (slowestBlockMs.load(), blockMs);
+    worstBlockMs = jmax (worstBlockMs.load(), blockMs);
 }

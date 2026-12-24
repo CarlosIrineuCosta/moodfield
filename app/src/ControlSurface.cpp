@@ -55,6 +55,7 @@ std::vector<ControlSurface::Function> ControlSurface::functionsFor (AudioEngine&
     // These came later. They stay at the end, so the set-up can continue where it stopped.
     eachTrack ([&] (Track& t, const String& n) { knob ("density" + n, "Density", "Track " + n, t.density, 0.0f, 1.0f); });
     eachTrack ([&] (Track& t, const String& n) { knob ("length" + n, "Note length", "Track " + n, t.length, 0.0f, 1.0f); });
+    eachTrack ([&] (Track& t, const String& n) { knob ("blend" + n, "Blend", "Track " + n, t.blend, 0.0f, 1.0f); });
 
     return list;
 }

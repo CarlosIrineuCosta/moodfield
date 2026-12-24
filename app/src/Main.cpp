@@ -71,7 +71,7 @@ public:
         controls = std::make_unique<ControlSurface> (*engine, *midi, folders, arguments.contains ("--test-mode"));
         links = std::make_unique<SpaceLinks> (*engine, folders);
         window = std::make_unique<Window> (*engine, *midi, *library, *session, *controls, *links, folders);
-        session->openLast();
+        session->openLastWithScreen();
 
         if (arguments.contains ("--inject-midi"))
         {

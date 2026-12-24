@@ -31,6 +31,7 @@ export interface TrackMeters {
   brightness: number;
   density: number;
   length: number;
+  blend: number;
   peakDb: number;
   sounding: number[];
 }
@@ -72,8 +73,8 @@ export interface PluginState {
 }
 
 export interface RackState {
-  // Four slots: the instrument, two effects and the reverb. The first slot of the master stays empty. A missing plugin is saved, but it did not load.
-  tracks: { sound: string; soundId: string; slots: string[]; missing: string[]; spaceLink: string; learningSpace: boolean }[];
+  // Five slots: the synth, two effects, the reverb and the second synth. The first slot of the master stays empty. A missing plugin is saved, but it did not load.
+  tracks: { sounds: string[]; soundIds: string[]; slots: string[]; missing: string[]; spaceLink: string; learningSpace: boolean }[];
   master: string[];
   masterMissing: string[];
   loading: string;
@@ -82,6 +83,10 @@ export interface RackState {
   session: string;
   sessions: string[];
 }
+
+/** The work of one plugin in the last second. The cores are for its own threads, outside the audio. */
+export interface Cost { meanMs: number; worstMs: number; cores: number; memoryMb: number }
+export interface Costs { budgetMs: number; worstBlockMs: number; cores: number; allCores: number; memoryMb: number; tracks: Cost[][]; master: Cost[] }
 
 export interface Bank { name: string; sounds: { id: string; name: string; maker: string }[] }
 
@@ -103,11 +108,11 @@ export type Command =
   | { name: 'track'; track: number; key: 'notes'; value: string }
   | { name: 'track'; track: number; key: 'style'; value: number }
   | { name: 'track'; track: number; key: 'mute' | 'solo'; value: boolean }
-  | { name: 'track'; track: number; key: 'level' | 'pan' | 'space' | 'movement' | 'brightness' | 'density' | 'length'; value: number }
+  | { name: 'track'; track: number; key: 'level' | 'pan' | 'space' | 'movement' | 'brightness' | 'density' | 'length' | 'blend'; value: number }
   | { name: 'saveSession' | 'openSession'; session: string }
   | { name: 'key'; track: number; note: number; down: boolean }
   | { name: 'nextChord' | 'saveMidi' }
-  | { name: 'sound'; track: number; sound: string }
+  | { name: 'sound'; track: number; slot: number; sound: string }
   | { name: 'learn'; control: number; all: boolean }
   | { name: 'skipLearn' | 'stopLearn' }
   | { name: 'forgetControl'; control: number }
@@ -125,7 +130,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls' | 'moved' | 'schemes', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls' | 'moved' | 'schemes' | 'costs', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

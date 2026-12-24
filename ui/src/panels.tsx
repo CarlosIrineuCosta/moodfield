@@ -4,7 +4,7 @@ import { type AudioState, type Bank, type Meters, type MidiState, type PluginSta
 import { Choice, clock, Hardware, reading } from './controls';
 import { findPlugins, kindOf } from './tracks';
 
-export const SoundBrowser = memo(function SoundBrowser({ banks, track, current, ready }: { banks: Bank[]; track: number; current: string; ready: boolean }) {
+export const SoundBrowser = memo(function SoundBrowser({ banks, track, slot, current, ready }: { banks: Bank[]; track: number; slot: number; current: string; ready: boolean }) {
   const [bank, setBank] = useState(0);
   const [search, setSearch] = useState('');
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -13,7 +13,7 @@ export const SoundBrowser = memo(function SoundBrowser({ banks, track, current, 
   const matches = pool.filter((s) => words.every((word) => `${s.name} ${s.maker}`.toLowerCase().includes(word)));
   const shown = matches.slice(0, 400);
   const place = shown.findIndex((s) => s.id === current);
-  const play = (index: number) => send({ name: 'sound', track, sound: shown[(index + shown.length) % shown.length].id });
+  const play = (index: number) => send({ name: 'sound', track, slot, sound: shown[(index + shown.length) % shown.length].id });
   useEffect(() => { document.querySelector('.sound[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' }); }, [current]);
   return (
     <>
@@ -32,7 +32,7 @@ export const SoundBrowser = memo(function SoundBrowser({ banks, track, current, 
       <div className="sound-grid">
         {shown.map((s) => (
           <button key={s.id} className="sound" title={s.maker} disabled={!ready} aria-pressed={current === s.id}
-            onClick={() => send({ name: 'sound', track, sound: s.id })}>{s.name}</button>
+            onClick={() => send({ name: 'sound', track, slot, sound: s.id })}>{s.name}</button>
         ))}
       </div>
       {!shown.length && <p>No sound has this name.</p>}

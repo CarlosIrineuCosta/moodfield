@@ -22,5 +22,6 @@ struct AppFolders
     juce::File schemesFile() const  { return data.getChildFile ("schemes.json"); } // The player's own colours.
     juce::File loadingFile() const  { return data.getChildFile ("session-loading.txt"); }
     juce::File logFile() const      { return data.getChildFile ("logs/moodfield.log"); }
+    juce::File page() const         { return data.getChildFile ("page"); } // The screen. The app writes it at each start.
     juce::File webView() const      { return data.getChildFile ("webview2"); }
 };

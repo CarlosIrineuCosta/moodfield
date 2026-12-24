@@ -49,7 +49,15 @@ public:
     };
 
     PluginRack rack;
-    juce::String sound, soundId; // The chosen sound, for the screen.
+    /** One of the two instruments. Its gain brings the sounds to the same level. */
+    struct Voice
+    {
+        juce::String sound, soundId; // The chosen sound, for the screen.
+        std::atomic<float> gain { 1.0f };
+    };
+    std::array<Voice, 2> voices;
+    Voice& voice (PluginRack::Slot slot) { return voices[slot == PluginRack::instrument2 ? 1 : 0]; }
+    std::atomic<float> blend { 0.0f }; // From the first instrument to the second one.
     std::array<juce::var, PluginRack::numSlots> missing; // Saved plugins that did not load. The app saves them again.
 
     std::atomic<Notes> notes { Notes::keys };
@@ -60,7 +68,6 @@ public:
     std::atomic<float> space { 0.3f }, movement { 0.0f }, brightness { 1.0f };
     std::atomic<float> density { 0.5f }, length { shortLength };
     static constexpr float shortLength = 0.664f; // 2.4 seconds.
-    std::atomic<float> soundGain { 1.0f }; // Brings the sounds to the same level.
     std::array<std::atomic<bool>, 128> keys {};
 
     // The screen reads these.
