@@ -2,7 +2,7 @@
 
 Moodfield is a local Windows instrument for drones and evolving textures. It is built with C++, JUCE 9 and a React screen. It will host VST3 plugins and use a Behringer BCR2000 as its control surface.
 
-Status: M0 is complete. The app has four tracks. Each one holds a VST3 instrument, two effects and a reverb, and plays chords, a bass, a sparse melody, single notes or your own keys. Density and Note length make each part sparse or busy. The master has three effect slots and a level meter. The app shows the presets of Surge XT in banks, saves sessions with all plugin settings, and learns the knobs and buttons of a MIDI controller.
+Status: M0 is complete. The app has four tracks. Each one holds a VST3 instrument, two effects and a reverb, and plays chords, a bass, a sparse melody, single notes or your own keys. Density and Note length make each part sparse or busy. The master has three effect slots and a level meter. The app shows the presets of Surge XT in banks, saves sessions with all plugin settings, and learns the knobs and buttons of a MIDI controller. Every control shows a lit bar with its live value. The screen has pages for playing, sounds, the controller and the setup, in three colour sets.
 
 ## Build on Windows
 

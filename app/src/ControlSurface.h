@@ -23,6 +23,9 @@ public:
     /** Returns the list of controls if it changed since the last call, else void. */
     juce::var takeChanges (bool evenIfUnchanged = false);
 
+    /** Returns the name of the control that the player moved last, once for each movement, else void. */
+    juce::var takeMoved();
+
     static constexpr const char* testPort = "Test port";
 
 private:
@@ -51,6 +54,7 @@ private:
     juce::StringArray sentInTest;
     std::optional<std::size_t> lastLearning;
     std::array<int, 128> keyTracks; // Where each key of a MIDI keyboard went down, or -1.
+    std::optional<std::size_t> moved;
     int ticks = 0;
     bool changed = true;
     juce::MidiDeviceListConnection connection;

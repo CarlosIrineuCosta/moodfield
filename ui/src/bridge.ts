@@ -80,7 +80,7 @@ export interface RackState {
 export interface Bank { name: string; sounds: { id: string; name: string; maker: string }[] }
 
 export interface ControlState {
-  controls: { group: string; label: string; knob: boolean; control: string }[];
+  controls: { id: string; group: string; label: string; knob: boolean; control: string }[];
   learning: number; // The control that waits for a touch, or -1.
 }
 
@@ -89,7 +89,7 @@ export type Command =
   | { name: 'start'; source: 'tone' | 'drone' | 'plugins' }
   | { name: 'mood'; index: number }
   | { name: 'panic' | 'scanPlugins' | 'cancelScan' }
-  | { name: 'loadPlugin'; place: 'track' | 'reverb' | 'master'; track: number; id: string }
+  | { name: 'loadPlugin'; track: number; slot: number; id: string; master?: boolean }
   | { name: 'openPlugin' | 'removePlugin'; track: number; slot: number; master?: boolean }
   | { name: 'learnSpace' | 'selectTrack'; track: number }
   | { name: 'retryPlugin'; file: string }
@@ -118,7 +118,7 @@ const backend = (window as unknown as { __JUCE__: { backend: Backend } }).__JUCE
 
 export const send = (command: Command) => backend.emitEvent('command', command);
 
-export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls', listener: (payload: T) => void): () => void {
+export function listen<T>(id: 'state' | 'meters' | 'midi' | 'plugins' | 'rack' | 'banks' | 'controls' | 'moved', listener: (payload: T) => void): () => void {
   const token = backend.addEventListener(id, listener as (payload: never) => void);
   return () => backend.removeEventListener(token);
 }

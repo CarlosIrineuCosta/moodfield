@@ -27,7 +27,7 @@ private:
     void sendRack (const juce::String& loading = {});
     void sendRackNow();
     void setTrack (Track&, const juce::String& key, const juce::var& value);
-    void loadPlugin (const juce::String& place, int trackIndex, const juce::String& id);
+    void loadPlugin (bool onMaster, int trackIndex, PluginRack::Slot, const juce::String& id);
     void playSound (int trackIndex, const juce::String& id);
     void readBanks();
     juce::File surgeData() const;

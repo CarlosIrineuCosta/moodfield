@@ -1,0 +1,21 @@
+/* The three skins. All colours of the app are here, with the token prefix of the shared design standard.
+   The values are provisional until they come from the shared package. No skin uses green. */
+:root, :root[data-skin='charcoal'] {
+  color-scheme: dark;
+  --tf-ground: #16181b; --tf-panel: #1e2125; --tf-card: #282c31; --tf-line: #41474f;
+  --tf-ink: #eceef0; --tf-ink-soft: #aab1b9; --tf-accent: #e5a75a; --tf-on-accent: #1c1204;
+  --tf-level: #8f9df0; --tf-high: #e5a75a; --tf-over: #ff6f61; --tf-danger: #b3352c; --tf-on-danger: #ffffff; --tf-danger-ink: #ff9c8f;
+}
+:root[data-skin='gray'] {
+  color-scheme: light;
+  --tf-ground: #c6cacd; --tf-panel: #d5d8db; --tf-card: #e4e6e8; --tf-line: #8e959c;
+  --tf-ink: #171b20; --tf-ink-soft: #40474f; --tf-accent: #1b5fa8; --tf-on-accent: #ffffff;
+  --tf-level: #1b5fa8; --tf-high: #a65a00; --tf-over: #b3261e; --tf-danger: #a3231d; --tf-on-danger: #ffffff; --tf-danger-ink: #8f1c16;
+}
+:root[data-skin='sand'] {
+  color-scheme: light;
+  --tf-ground: #efe7d8; --tf-panel: #f6f0e4; --tf-card: #fdf9f0; --tf-line: #b8a98e;
+  --tf-ink: #2b2418; --tf-ink-soft: #5e5341; --tf-accent: #9c4a14; --tf-on-accent: #ffffff;
+  --tf-level: #6a4fa3; --tf-high: #9c4a14; --tf-over: #b3261e; --tf-danger: #a3231d; --tf-on-danger: #ffffff; --tf-danger-ink: #8f1c16;
+}
+:root { --tf-radius: 6px; --tf-gap: 8px; }

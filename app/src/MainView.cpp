@@ -117,7 +117,7 @@ void MainView::handleCommand (const var& command)
         engine.start (source == "plugins" ? AudioEngine::Source::plugins
                       : source == "drone" ? AudioEngine::Source::drone : AudioEngine::Source::tone);
     else if (name == "loadPlugin")
-        loadPlugin (command["place"].toString(), trackIndex, command["id"].toString());
+        loadPlugin ((bool) command["master"], trackIndex, slot, command["id"].toString());
     else if (name == "removePlugin" && (bool) command["master"])
     {
         engine.removeMasterPlugin (slot);
@@ -255,41 +255,21 @@ void MainView::playSound (int trackIndex, const String& id)
     });
 }
 
-/** The place is "track", "reverb" or "master". On a track, a reverb goes to the reverb slot by itself. */
-static std::optional<PluginRack::Slot> findSlot (const PluginRack& rack, const String& place, const PluginDescription& type)
-{
-    if (place == "reverb")
-        return PluginRack::reverb;
-    if (type.isInstrument)
-        return PluginRack::instrument;
-    if (place != "master" && type.category.contains ("Reverb") && ! rack.has (PluginRack::reverb))
-        return PluginRack::reverb;
-    for (auto slot : { PluginRack::effect1, PluginRack::effect2, PluginRack::effect3 })
-        if (! rack.has (slot) && (place == "master" || slot != PluginRack::reverb))
-            return slot;
-    return {};
-}
-
-void MainView::loadPlugin (const String& place, int trackIndex, const String& id)
+void MainView::loadPlugin (bool onMaster, int trackIndex, PluginRack::Slot slot, const String& id)
 {
     for (const auto& type : library.plugins())
     {
-        if (type.createIdentifierString() != id)
+        if (type.createIdentifierString() != id || type.isInstrument != (slot == PluginRack::instrument) || (onMaster && type.isInstrument))
             continue;
 
         // A large plugin blocks this thread for a moment. Show its name first.
         sendRack (type.name);
-        Timer::callAfterDelay (100, [safe = SafePointer (this), place, trackIndex, type]
+        Timer::callAfterDelay (100, [safe = SafePointer (this), onMaster, trackIndex, slot, type]
         {
             if (safe == nullptr)
                 return;
             auto& track = safe->engine.track (trackIndex);
-            const auto onMaster = place == "master";
-            const auto slot = findSlot (onMaster ? safe->engine.masterRack() : track.rack, place, type);
-            const auto problem = type.isInstrument && place != "track" ? String ("An instrument needs a track")
-                                 : ! slot ? String ("The effect slots are full. Remove one first")
-                                 : onMaster ? safe->engine.loadMasterPlugin (*slot, type)
-                                            : safe->engine.loadPlugin (track, *slot, type);
+            const auto problem = onMaster ? safe->engine.loadMasterPlugin (slot, type) : safe->engine.loadPlugin (track, slot, type);
             safe->rackError = problem.isEmpty() ? String() : type.name + ": " + problem;
             if (type.isInstrument && problem.isEmpty())
             {
@@ -372,6 +352,8 @@ void MainView::timerCallback()
     browser.emitEventIfBrowserIsVisible ("meters", meters);
     if (const auto changes = midi.takeChanges(); ! changes.isVoid())
         browser.emitEventIfBrowserIsVisible ("midi", changes);
+    if (const auto moved = controls.takeMoved(); ! moved.isVoid())
+        browser.emitEventIfBrowserIsVisible ("moved", moved);
     if (const auto changes = controls.takeChanges(); ! changes.isVoid())
         browser.emitEventIfBrowserIsVisible ("controls", changes);
     if (const auto changes = library.takeChanges(); ! changes.isVoid())

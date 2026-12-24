@@ -244,6 +244,14 @@ The AI driver plays the instrument by moving controls. It does not generate audi
 
 ### The v0.1 screen
 
+The owner asked for a working screen first, on 23 December 2026. The drawing of the field below comes later.
+
+- The top is always visible: Mute, Panic, Master volume, the level meter, the moods, Speed, and Movement and Brightness of all tracks.
+- Pages separate the work: Play, Surge sounds, Controller and Setup. Setup holds the output, the plugin scan and the MIDI monitor.
+- Every control is a lit bar with its value. It glows while the controller moves it, and the top shows its name and value.
+- Each plugin place opens a menu with categories and a search. The synths keep their own sound browsers.
+- There are three colour sets: Gray, Charcoal and Sand. All colours are in `ui/src/theme.css`, with the `--tf-` names of the owner's shared design standard. The shared package is private, so this public repository uses Radix directly and its own colour values.
+
 - [ ] Use a dark field with four light sources, one per layer. Loudness controls brightness.
 - [ ] Draw each layer's cycle as an orbit of a different length.
 - [ ] Draw the five moods as a map, with a marker for the current position.

@@ -102,8 +102,11 @@ void ControlSurface::timerCallback()
             continue;
         const auto wasLearning = map.learning();
         if (const auto event = map.receive ({ message.port.toStdString(), message.channel, message.number }, message.value, now))
+        {
             functions[event->target].set (event->value);
-        else if (wasLearning != map.learning())
+            moved = event->target;
+        }
+        if (wasLearning != map.learning())
             save();
     }
     if (lastLearning != map.learning())
@@ -201,6 +204,13 @@ void ControlSurface::save()
         file.replaceWithText (text);
 }
 
+var ControlSurface::takeMoved()
+{
+    if (! moved)
+        return {};
+    return String (functions[*std::exchange (moved, std::nullopt)].target.id);
+}
+
 var ControlSurface::takeChanges (bool evenIfUnchanged)
 {
     if (! changed && ! evenIfUnchanged)
@@ -211,6 +221,7 @@ var ControlSurface::takeChanges (bool evenIfUnchanged)
     for (size_t i = 0; i < functions.size(); ++i)
     {
         auto* item = new DynamicObject();
+        item->setProperty ("id", String (functions[i].target.id));
         item->setProperty ("group", functions[i].group);
         item->setProperty ("label", functions[i].label);
         item->setProperty ("knob", functions[i].target.kind == Kind::knob);
