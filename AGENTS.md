@@ -8,7 +8,10 @@ This file is the only source of agent rules. `CLAUDE.md` imports it.
 
 | Document | When |
 |---|---|
-| [docs/SPEC-v0.1.md](docs/SPEC-v0.1.md) | Always. It is binding. Section 0 says what is built, what is next and what is open |
+| [docs/SPEC-v0.1.md](docs/SPEC-v0.1.md) | Always. It is binding. Section 0 holds the newest decisions |
+| [docs/STATE.md](docs/STATE.md) | Always. What is built, and which gates passed |
+| [docs/NEXT_STEPS.md](docs/NEXT_STEPS.md) | Always. What comes next, and what waits for the owner |
+| [docs/INTENT.md](docs/INTENT.md) | Before you propose a feature. What Moodfield is and is not |
 | [docs/SOUND-NOTES.md](docs/SOUND-NOTES.md) | Before a change to notes, harmony, levels or the clock |
 | [docs/HARDWARE-NOTES.md](docs/HARDWARE-NOTES.md) | Before a change to MIDI or the BCR2000 |
 | [docs/gates/](docs/gates/) | To see what the owner accepted, and what nobody tested |
@@ -102,5 +105,5 @@ bash scripts/test-check-private.sh
 | Documents only | Run the privacy check |
 
 - Say what you tested and what you did not test.
-- Update the specification in the same commit when its state changes.
+- Update `docs/STATE.md` and `docs/NEXT_STEPS.md` in the same commit when the state changes. Update the specification when a decision changes.
 - Versions go up as 0.0n.000 for a step and 0.0n.00n inside it, with a Git tag such as `v0.02.000`. The number is in `CMakeLists.txt`.

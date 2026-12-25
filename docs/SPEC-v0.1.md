@@ -4,32 +4,13 @@ For: Claude Code. This is a binding spec, not a discussion.
 
 `moodfield` is a working name. Date: 22 December 2026.
 
-Changed on 24 December 2026: section 0 gives the present state and the new decisions of the owner.
+Changed on 24 December 2026: section 0 gives the new decisions of the owner. `STATE.md` gives the present state.
 
 Changed on 23 December 2026 with the owner's approval: JUCE 9 replaces JUCE 8, WASAPI joins ASIO for development, and app data stays in `userdata/`.
 
-## 0. State on 24 December 2026
+## 0. Newest decisions, 24 December 2026
 
-Version 0.02.000. This section is the short answer to "where are we?". Sections 1 to 6 are the full specification. A ticked item in section 2 exists in the code. Only a gate record in `docs/gates/` means that the owner accepted it.
-
-| Milestone | State |
-|---|---|
-| M0, toolchain and sound | **Passed** on 23 December 2026 |
-| M1, plugin host | Works in the app. Open: MPE mode, a check of every message thread rule, the gate |
-| M2, control bus and BCR2000 | Learn, LED rings and reconnection exist, with 47 controls. Open: the control bus, one row for each track, the gate |
-| M3, moods and four layers | Five moods, four chords each, nine parts and one clock exist. Open: `moods.json`, hold, tuning, the four cycles, the gate |
-| M4, recording and freeze | MIDI recording exists. Open: audio recording, freeze, the gate |
-| M5, AI driver | Not started |
-
-These parts exist and came after the first specification. `docs/SOUND-NOTES.md` describes them.
-
-- One processor core for each track.
-- A shared clock that also gives the plugins their tempo.
-- Nine parts: chord, bass, melody, second melody, single notes, arpeggio, rhythm, one held note, and only the player's keys.
-- Two synths on one track with a Blend control.
-- Three effect places on the master.
-- A view of the cost of each plugin.
-- MIDI files of each performance.
+[STATE.md](STATE.md) says what is built. [NEXT_STEPS.md](NEXT_STEPS.md) says what comes next. [INTENT.md](INTENT.md) says what Moodfield is. This section holds the newest decisions of the owner. Sections 1 to 6 are the full specification.
 
 ### Decisions of the owner, 24 December 2026
 
@@ -38,18 +19,21 @@ These parts exist and came after the first specification. `docs/SOUND-NOTES.md` 
 3. We do not build again what another project already does well. We load it, or we work with its author.
 4. A new work thread starts for effects: chorus, flanger, phaser and delay, with unusual features.
 5. A sample player with four sounds and a point that moves between them is interesting. It can serve the vector square in step 8 of the order of work.
+6. The effects start from real circuits. We model the behaviour of a known design in software and build from there. The first sources are DIY teaching circuits, such as a reverb with two bucket-brigade delays and an FM drum.
+7. A sequencer page starts in its own work thread. It extends step 6 of the order of work. A BCR2000 controls it as a normal MIDI controller, without new firmware.
 
 ### Effects thread
 
-Status: idea. It needs a short specification of its own before any code. The owner must answer these questions first:
+Status: direction chosen, no code. It needs a short specification of its own before any code.
 
-1. What is unusual about each effect? One sentence for each effect is enough to start.
-2. Is each effect a VST3 plugin that works in every host, or a part of Moodfield? A plugin is the better start, because Moodfield can load it like any other effect and other people can use it.
-3. Do we work with the author of an existing plugin family, or alone? This decides the shared code, the look and the licence.
+- **What is unusual:** each effect follows a real circuit, with its limits and faults, and gives controls that the hardware does not have.
+- **First block:** one bucket-brigade delay with a variable clock. Chorus, flanger, delay and the two-delay reverb all need it. A phaser does not use it.
+- **Open:** is each effect a VST3 plugin that works in every host, or a part of Moodfield? A plugin is the better start, because Moodfield can load it like any other effect and other people can use it.
 
 Rules for this thread:
 
 - It lives in its own repository, so that its licence and releases stay separate.
+- Write the model from our own analysis of the circuit. Do not copy a schematic drawing, a manual, a simulator file or a product name into the repository. Credit the designers as a source.
 - Each effect must be safe with long, loud and sustained input. Its feedback must have a limit.
 - Each effect must accept slow movement of every control without clicks.
 - Each effect must work at Moodfield tempo changes, which can halve or double.
