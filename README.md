@@ -56,7 +56,8 @@ Start the app with `--test-mode` to run the full audio path without sound.
 
 ## Documents
 
-- [Specification](docs/SPEC-v0.1.md). Section 0 gives the present state
+- [Intent](docs/INTENT.md), [state](docs/STATE.md) and [next steps](docs/NEXT_STEPS.md)
+- [Specification](docs/SPEC-v0.1.md)
 - [Guide for agents](AGENTS.md)
 - [Hardware notes](docs/HARDWARE-NOTES.md)
 - [Versions](docs/VERSIONS.md)
