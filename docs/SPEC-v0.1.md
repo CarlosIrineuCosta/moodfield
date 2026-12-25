@@ -4,7 +4,71 @@ For: Claude Code. This is a binding spec, not a discussion.
 
 `moodfield` is a working name. Date: 22 December 2026.
 
+Changed on 24 December 2026: section 0 gives the present state and the new decisions of the owner.
+
 Changed on 23 December 2026 with the owner's approval: JUCE 9 replaces JUCE 8, WASAPI joins ASIO for development, and app data stays in `userdata/`.
+
+## 0. State on 24 December 2026
+
+Version 0.02.000. This section is the short answer to "where are we?". Sections 1 to 6 are the full specification. A ticked item in section 2 exists in the code. Only a gate record in `docs/gates/` means that the owner accepted it.
+
+| Milestone | State |
+|---|---|
+| M0, toolchain and sound | **Passed** on 23 December 2026 |
+| M1, plugin host | Works in the app. Open: MPE mode, a check of every message thread rule, the gate |
+| M2, control bus and BCR2000 | Learn, LED rings and reconnection exist, with 47 controls. Open: the control bus, one row for each track, the gate |
+| M3, moods and four layers | Five moods, four chords each, nine parts and one clock exist. Open: `moods.json`, hold, tuning, the four cycles, the gate |
+| M4, recording and freeze | MIDI recording exists. Open: audio recording, freeze, the gate |
+| M5, AI driver | Not started |
+
+These parts exist and came after the first specification. `docs/SOUND-NOTES.md` describes them.
+
+- One processor core for each track.
+- A shared clock that also gives the plugins their tempo.
+- Nine parts: chord, bass, melody, second melody, single notes, arpeggio, rhythm, one held note, and only the player's keys.
+- Two synths on one track with a Blend control.
+- Three effect places on the master.
+- A view of the cost of each plugin.
+- MIDI files of each performance.
+
+### Decisions of the owner, 24 December 2026
+
+1. Moodfield must work without Waves plugins, because other users do not have that licence. Waves plugins can still load.
+2. We do not develop an equaliser or a compressor. The player loads a plugin for that.
+3. We do not build again what another project already does well. We load it, or we work with its author.
+4. A new work thread starts for effects: chorus, flanger, phaser and delay, with unusual features.
+5. A sample player with four sounds and a point that moves between them is interesting. It can serve the vector square in step 8 of the order of work.
+
+### Effects thread
+
+Status: idea. It needs a short specification of its own before any code. The owner must answer these questions first:
+
+1. What is unusual about each effect? One sentence for each effect is enough to start.
+2. Is each effect a VST3 plugin that works in every host, or a part of Moodfield? A plugin is the better start, because Moodfield can load it like any other effect and other people can use it.
+3. Do we work with the author of an existing plugin family, or alone? This decides the shared code, the look and the licence.
+
+Rules for this thread:
+
+- It lives in its own repository, so that its licence and releases stay separate.
+- Each effect must be safe with long, loud and sustained input. Its feedback must have a limit.
+- Each effect must accept slow movement of every control without clicks.
+- Each effect must work at Moodfield tempo changes, which can halve or double.
+
+### Four-way sample player
+
+Status: idea. A drone needs these features: loops with a crossfade at the join, long files, the pitch of the played note, a slow attack and release, and a point that a host can move.
+
+### Conflicts in this specification
+
+The owner must decide these. Until then, the present behaviour of the app stays.
+
+| Conflict | Recommendation |
+|---|---|
+| M3 and M4 still ask for the shared send and its return. The owner removed the shared reverb on 23 December | Record five files, tracks 1 to 4 and the master, and change gate M4 |
+| Gate M4 compares the tracks with the master. The master now has effects, so the sum can never match | Make the comparison with the master effects empty |
+| M2 describes 13 encoders. The app has 47 controls | Replace the table with one row of eight knobs for each track |
+| The rule "one milestone at a time" and the order of work do not agree. Parts of M1 to M4 exist, and only M0 passed its gate | Close M1 first, then M2, before new features in the app |
+| MPE is a part of gate M1, but nothing in the present music needs it | Move MPE and tuning to a later version |
 
 ## 1. Context and decision
 
@@ -62,22 +126,22 @@ Complete the milestones in order. Do not start a milestone until the previous ga
 
 ### M0: toolchain and sound
 
-- [ ] Pin the current stable JUCE 9 tag as a Git submodule. Record the tag in `docs/VERSIONS.md`.
-- [ ] Use CMake. Provide `core-tests` for Linux and Windows, and `moodfield` for Windows.
-- [ ] Add `.env` and `.env.*` to `.gitignore`, with an exception for `.env.example`, before the first commit.
-- [ ] Read `.env` from the working folder, then from the project folder, then from the app's data folder. The data folder is `userdata/` inside the project, never AppData. `MOODFIELD_DATA_DIR` can move it. Let real environment variables override both.
-- [ ] Add a check to CI and to the pre-commit hook that rejects secrets, private addresses and absolute user paths.
-- [ ] Add a `LICENSE` file (AGPL-3.0), a `README.md` and `THIRD_PARTY.md`.
-- [ ] Open the audio device through ASIO. Offer shared WASAPI for development without the ASIO interface. List the drivers, sample rates and buffer sizes that the driver reports. Do not hard-code them.
-- [ ] Default to 48 kHz and 512 samples if the driver offers them.
-- [ ] Process audio as 32-bit float.
-- [ ] Show a React page in the WebView. Bundle all assets locally, including the Montserrat and Roboto fonts.
-- [ ] Add a master safety stage: replace NaN and infinite samples with silence, then limit the output to -1 dBFS.
-- [ ] Fade in over 50 ms when audio starts and fade out when it stops.
-- [ ] Always show a master volume, a Mute button and a Panic button. The owner added this on 23 December 2026.
-- [ ] Put the master volume after the limiter, so that it also holds down a source that has run away. It can only reduce the level. It starts at -20 dB each time the app starts.
-- [ ] Mute silences the output in 5 ms. The sound keeps running behind it. Only the player can end the mute. The Escape key mutes and never unmutes.
-- [ ] Panic silences and clears all sources. From M1 it also sends note-off, sustain-off and all-sound-off to every hosted instrument.
+- [x] Pin the current stable JUCE 9 tag as a Git submodule. Record the tag in `docs/VERSIONS.md`.
+- [x] Use CMake. Provide `core-tests` for Linux and Windows, and `moodfield` for Windows.
+- [x] Add `.env` and `.env.*` to `.gitignore`, with an exception for `.env.example`, before the first commit.
+- [x] Read `.env` from the working folder, then from the project folder, then from the app's data folder. The data folder is `userdata/` inside the project, never AppData. `MOODFIELD_DATA_DIR` can move it. Let real environment variables override both.
+- [x] Add a check to CI and to the pre-commit hook that rejects secrets, private addresses and absolute user paths.
+- [x] Add a `LICENSE` file (AGPL-3.0), a `README.md` and `THIRD_PARTY.md`.
+- [x] Open the audio device through ASIO. Offer shared WASAPI for development without the ASIO interface. List the drivers, sample rates and buffer sizes that the driver reports. Do not hard-code them.
+- [x] Default to 48 kHz and 512 samples if the driver offers them.
+- [x] Process audio as 32-bit float.
+- [x] Show a React page in the WebView. Bundle all assets locally, including the Montserrat and Roboto fonts.
+- [x] Add a master safety stage: replace NaN and infinite samples with silence, then limit the output to -1 dBFS.
+- [x] Fade in over 50 ms when audio starts and fade out when it stops.
+- [x] Always show a master volume, a Mute button and a Panic button. The owner added this on 23 December 2026.
+- [x] Put the master volume after the limiter, so that it also holds down a source that has run away. It can only reduce the level. It starts at -20 dB each time the app starts.
+- [x] Mute silences the output in 5 ms. The sound keeps running behind it. Only the player can end the mute. The Escape key mutes and never unmutes.
+- [x] Panic silences and clears all sources. From M1 it also sends note-off, sustain-off and all-sound-off to every hosted instrument.
 
 **Gate M0:** A UI button starts and stops a quiet test tone through the Scarlett for 10 minutes with no dropout. `core-tests` passes on Windows, and on Linux through CI.
 
@@ -105,10 +169,10 @@ The mood engine of M3 follows step 6. The app keeps its own small mixer. It borr
 
 - [x] Scan VST3 plugins in the separate `scanner` process, one file at a time.
 - [x] When a scan crashes or exceeds its time limit, add the file to a skip list and continue. Let the user retry it.
-- [ ] Set the time limit to 20 minutes per file, because a WaveShell file can hold many plugins. Show progress and allow cancellation.
+- [x] Set the time limit to 20 minutes per file, because a WaveShell file can hold many plugins. Show progress and allow cancellation.
 - [x] Cache the scan result. Do not rescan at each start.
 - [ ] Create and destroy plugins on the message thread.
-- [ ] Load one instrument and one insert effect into a layer. Open their own editor windows.
+- [x] Load one instrument and one insert effect into a layer. Open their own editor windows.
 - [x] Save and restore the session as JSON, including each plugin's state. Autosave every 60 seconds to a separate file.
 - [x] When a saved plugin is missing, load the rest of the session and mark the slot as missing.
 
@@ -123,7 +187,7 @@ For an instrument with its own sequencer, a layer can hold one note instead of a
 
 In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 cents.
 
-**Gate M1:** Surge XT, Valhalla Supermassive and one licensed Waves plugin load, make or process sound, and survive a save and restart. In MPE mode, two held Surge XT voices glide independently. If the Surge XT test fails, repeat it with Vital and record the result.
+**Gate M1:** Surge XT, Valhalla Supermassive and one more free effect of another maker load, make or process sound, and survive a save and restart. The owner removed the Waves plugin from this gate on 24 December 2026. In MPE mode, two held Surge XT voices glide independently. If the Surge XT test fails, repeat it with Vital and record the result.
 
 ### M2: control bus and BCR2000
 
@@ -131,13 +195,13 @@ In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 
 - [ ] If `MOODFIELD_BCR_NOTES_DIR` is set, read the BCR2000 protocol notes there. Treat their hardware behaviour as untested.
 - [ ] Open the MIDI input and output of the BCR2000. Reconnect after the unit is unplugged and plugged in.
 - [x] Assign controls by MIDI learn. Do not assume factory CC numbers.
-- [ ] Send each parameter's value back to its controller number, so that the LED ring shows it.
-- [ ] Do not send feedback to an encoder within 250 ms of its last movement.
+- [x] Send each parameter's value back to its controller number, so that the LED ring shows it.
+- [x] Do not send feedback to an encoder within 250 ms of its last movement.
 - [ ] Send all values after connection, session load and scene change.
-- [ ] Do not write presets or SysEx to the BCR2000.
+- [x] Do not write presets or SysEx to the BCR2000.
 - [ ] Save the control map in the session and as a separate JSON file.
 
-The four tracks came before the mood engine, so the first map has 43 roles: Level, Pan, Brightness, Movement, Space, Density, Note length, Mute and Solo for each track, then Master volume, Speed, Mood, Mute everything, Start and stop, Next chord and Panic. The app stores this map in its own file. The table below is the plan for the mood engine.
+The four tracks came before the mood engine, so the present map has 47 controls: Level, Pan, Brightness, Movement, Space, Density, Note length, Blend, Mute and Solo for each track, then Master volume, Speed, Mood, Mute everything, Start and stop, Next chord and Panic. The app stores this map in its own file. The table below is the plan for the mood engine.
 
 Default roles, assigned by MIDI learn:
 
@@ -193,8 +257,8 @@ scheduler:
 
 - [ ] Hold stops a layer from receiving new targets. Releasing hold queues the current targets.
 - [ ] Tuning runs from pure ratios (0.0) through equal temperament (0.5) to equal temperament with voice detune up to 12 cents (1.0). It applies in MPE mode only. Show it as unavailable for crossfade layers.
-- [ ] Add a Speed control for the whole field. It scales the modulation cycles, the fades and the time between note changes. The owner asked for it after the drone preview.
-- [ ] Let voices wander slowly between the notes of the current mood, one at a time. Hold stops this too.
+- [x] Add a Speed control for the whole field. It scales the modulation cycles, the fades and the time between note changes. The owner asked for it after the drone preview.
+- [x] Let voices wander slowly between the notes of the current mood, one at a time. Hold stops this too.
 - [ ] Give each layer a repeating modulation cycle. Default lengths are 17, 23, 29 and 37 seconds. All four align again after about 116 hours.
 - [ ] Let the user assign each layer's cycle to its level and to one learned plugin parameter. Motion sets the depth of all four.
 - [ ] Use a seeded random generator, so that a session can repeat its modulation.
