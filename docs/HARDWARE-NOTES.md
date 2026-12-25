@@ -14,7 +14,8 @@ Each fact has a source. "Verified" means that the owner and the software confirm
 | Hold EDIT and press STORE to open the global setup menu. Push encoder 1 selects the operating mode. Changes are stored at once | Manual, pages 8 and 17 |
 | `tools/bcr` can read all presets. The unit sends about 36 lines each second | Verified, 25 December 2026 |
 | `bcrtool` can send a preset to the working memory. The unit answered each of 562 lines, and the text that came back was equal | Verified, 25 December 2026 |
-| `bcrtool` can store a preset | Only with a simulated unit |
+| `bcrtool` can store a preset and clear it. Each one was read back and was equal | Verified, 25 December 2026 |
+| Two programs that read the unit at the same time get each other's answers. After a full read that is stopped, the unit gives no other answer for up to 2 minutes. It is not broken | Verified, 25 December 2026 |
 | Two controls of one preset can send the same message. `bcrtool duplicates` finds them | Verified |
 | Mode U-1 is for USB control without the MIDI ports | Manual, page 8 |
 

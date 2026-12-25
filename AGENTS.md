@@ -27,7 +27,7 @@ This file is the only source of agent rules. `CLAUDE.md` imports it.
 - Keep all output in the project folder: `build/`, `.tools/`, `.cache/`, `userdata/`. Do not write to user folders.
 - Ask before you install software, change a driver or spend money.
 - Tell the owner to turn the volume down before any sound test. Use `--test-mode` for unattended tests.
-- Agents may write presets to the BCR2000. The owner allowed this on 25 December 2026. Use only the separate tool `bcrtool`, which needs a backup and reads each preset back. Presets 1 to 10 are for music, and 11 to 32 are for Lightroom. Ask before you replace preset 1. Several sessions share the unit, so check that nobody uses it, and tell the owner before a transfer. The app itself never writes presets.
+- Agents may write presets to the BCR2000. The owner allowed this on 25 December 2026. Use only the separate tool `bcrtool`, which keeps one local copy and reads each preset back. Never start a full read of the unit without the owner's yes, because it takes about 5 minutes. Presets 1 to 9 are for music, and 10 to 32 are for Lightroom. Ask before you replace preset 1. Several sessions share the unit, so check that nobody uses it, and tell the owner before a transfer. The app itself never writes presets.
 - Commit small, working steps. Push to main when the tests pass. Never force-push.
 - The repository is public. Never commit host names, local paths, keys, plugins or recordings. The hook runs `scripts/check-private.sh`. Do not skip it.
 - Write simple technical English. Use short sentences. No emojis, em-dashes or semicolons in prose.
