@@ -182,7 +182,7 @@ In MPE mode use a bend range of 48 semitones. One 14-bit step is then about 0.6 
 - [x] Send each parameter's value back to its controller number, so that the LED ring shows it.
 - [x] Do not send feedback to an encoder within 250 ms of its last movement.
 - [ ] Send all values after connection, session load and scene change.
-- [x] Do not write presets or SysEx to the BCR2000.
+- [x] Do not write presets to the BCR2000. The app sends no SysEx. `tools/bcr` may send read requests, which the owner allowed on 25 December 2026.
 - [ ] Save the control map in the session and as a separate JSON file.
 
 The four tracks came before the mood engine, so the present map has 47 controls: Level, Pan, Brightness, Movement, Space, Density, Note length, Blend, Mute and Solo for each track, then Master volume, Speed, Mood, Mute everything, Start and stop, Next chord and Panic. The app stores this map in its own file. The table below is the plan for the mood engine.

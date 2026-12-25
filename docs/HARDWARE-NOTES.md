@@ -12,6 +12,8 @@ Each fact has a source. "Verified" means that the owner and the software confirm
 | Two programs can open the MIDI input and output at the same time | Verified with two connections from one program |
 | In the preset that was tested, the controls sent CC 81 to 96 and CC 101 on channel 2, with absolute values | Verified. Another preset can differ, so use MIDI learn |
 | Hold EDIT and press STORE to open the global setup menu. Push encoder 1 selects the operating mode. Changes are stored at once | Manual, pages 8 and 17 |
+| `tools/bcr` can read all presets. The unit sends about 36 lines each second | Verified, 25 December 2026 |
+| Two controls of one preset can send the same message. `bcrtool duplicates` finds them | Verified |
 | Mode U-1 is for USB control without the MIDI ports | Manual, page 8 |
 
 A bad USB adapter can make the unit appear in Windows and open without an error, while no message arrives. Check the cable and the adapter first.

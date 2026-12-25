@@ -27,7 +27,7 @@ This file is the only source of agent rules. `CLAUDE.md` imports it.
 - Keep all output in the project folder: `build/`, `.tools/`, `.cache/`, `userdata/`. Do not write to user folders.
 - Ask before you install software, change a driver or spend money.
 - Tell the owner to turn the volume down before any sound test. Use `--test-mode` for unattended tests.
-- Do not write presets to the BCR2000.
+- Do not write presets to the BCR2000. `tools/bcr` may read them. The owner allowed this on 25 December 2026. Tell the owner before a read, because it takes minutes.
 - Commit small, working steps. Push to main when the tests pass. Never force-push.
 - The repository is public. Never commit host names, local paths, keys, plugins or recordings. The hook runs `scripts/check-private.sh`. Do not skip it.
 - Write simple technical English. Use short sentences. No emojis, em-dashes or semicolons in prose.

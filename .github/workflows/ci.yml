@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash scripts/test-check-private.sh
       - run: bash scripts/check-private.sh --all
+      - run: python3 -m unittest discover -s tools/bcr/tests
   core-linux:
     runs-on: ubuntu-latest
     steps:
